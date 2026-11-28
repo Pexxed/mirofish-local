@@ -14,6 +14,17 @@ else:
     load_dotenv(override=True)
 
 
+def _env_number(name, default, cast, minimum, maximum=None):
+    """Read a number from the environment; fall back to the default on junk or out-of-range values."""
+    try:
+        value = cast(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+    if value != value or value < minimum or (maximum is not None and value > maximum):
+        return default
+    return value
+
+
 class Config:
     """Flask配置类"""
     
@@ -40,7 +51,12 @@ class Config:
     ALLOWED_EXTENSIONS = {'pdf', 'md', 'txt', 'markdown'}
     
     # 文本处理配置
-    DEFAULT_CHUNK_SIZE = 500  # 默认切块大小
+    # mirofish-local fork: 1800 characters per chunk (upstream 500, Zep's per-episode limit);
+    # fewer chunks means fewer extraction calls. Override with MIROFISH_CHUNK_SIZE.
+    DEFAULT_CHUNK_SIZE = _env_number('MIROFISH_CHUNK_SIZE', 1800, int, 100)
+    # mirofish-local fork: share of chunks whose extraction may fail while the graph build still
+    # completes (0 = strict, 1 = never fail on chunk errors). Override with MIROFISH_MAX_FAILED_CHUNKS.
+    MAX_FAILED_CHUNK_SHARE = _env_number('MIROFISH_MAX_FAILED_CHUNKS', 0.25, float, 0.0, 1.0)
     DEFAULT_CHUNK_OVERLAP = 50  # 默认重叠大小
     
     # OASIS模拟配置

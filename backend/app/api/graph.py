@@ -584,7 +584,9 @@ def _build_graph_impl():
         
         # 获取配置
         graph_name = data.get('graph_name', project.name or 'MiroFish Graph')
-        chunk_size = data.get('chunk_size', project.chunk_size or Config.DEFAULT_CHUNK_SIZE)
+        # mirofish-local fork: the project's stored chunk_size is always the upstream 500 (dataclass
+        # default), so it cannot tell "chosen" from "never set"; use the configured default instead.
+        chunk_size = data.get('chunk_size', Config.DEFAULT_CHUNK_SIZE)
         chunk_overlap = data.get('chunk_overlap', project.chunk_overlap or Config.DEFAULT_CHUNK_OVERLAP)
         if not isinstance(chunk_size, int) or chunk_size <= 0:
             return jsonify({"success": False, "error": "chunk_size must be a positive integer"}), 400
@@ -786,7 +788,7 @@ def _build_graph_impl():
                     task_manager.update_task(
                         task_id,
                         status=TaskStatus.COMPLETED,
-                        message=t('progress.graphBuildComplete'),
+                        message=builder.chunk_failure_note() or t('progress.graphBuildComplete'),
                         progress=100,
                         result={
                             "project_id": project_id,
@@ -794,6 +796,7 @@ def _build_graph_impl():
                             "node_count": node_count,
                             "edge_count": edge_count,
                             "chunk_count": total_chunks,
+                            "failed_chunk_count": builder.last_failed_chunks,
                             "zep_batch_id": submission.batch_id,
                         }
                     )

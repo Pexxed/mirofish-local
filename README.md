@@ -217,7 +217,12 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
   `LLM_API_KEY`, `LLM_MODEL_NAME`), one call per text chunk. `ZEP_API_KEY` is not needed and the
   `zep-cloud` package is no longer a dependency.
 - **Binds to 127.0.0.1 by default** (`FLASK_HOST`), not to every interface. The Docker files of the
-  original still assume the old behaviour; set `FLASK_HOST=0.0.0.0` inside a container.
+  original still assume the old behaviour (they are unchanged); set `FLASK_HOST=0.0.0.0` inside a container.
+- **Graph build settings** (environment): `MIROFISH_CHUNK_SIZE` (characters per text chunk, default
+  1800; upstream used 500) and `MIROFISH_MAX_FAILED_CHUNKS` (share of chunks whose extraction may
+  fail while the build still completes, default 0.25; the task message says how many failed).
+  `LOCAL_GRAPH_WORKERS` (extraction threads, default 3) and `LOCAL_GRAPH_CLAIM_LEASE_SECONDS`
+  (default 900; a running extraction renews its claim) are also available.
 - **What the local graph does not do** that Zep does: no temporal invalidation of facts, no
   reranking (search is bm25 over SQLite FTS5 with a substring fallback), entities are merged by
   exact name only, and entity summaries are the extraction model's own sentences.

@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS episodes (
     hold INTEGER NOT NULL DEFAULT 0,
     claimed_pid INTEGER,
     claimed_at REAL,
-    attempts INTEGER NOT NULL DEFAULT 0
+    attempts INTEGER NOT NULL DEFAULT 0,
+    claim_token TEXT
 );
 CREATE INDEX IF NOT EXISTS episodes_pending ON episodes(processed, hold);
 CREATE INDEX IF NOT EXISTS episodes_graph ON episodes(graph_id);
@@ -94,6 +95,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(
     uuid UNINDEXED, graph_id UNINDEXED, data, tokenize='trigram'
 );
 """
+
+
+def claim_lease_seconds() -> float:
+    """How long a claim on an episode lasts without renewal (env LOCAL_GRAPH_CLAIM_LEASE_SECONDS)."""
+    try:
+        return max(0.05, float(os.environ.get("LOCAL_GRAPH_CLAIM_LEASE_SECONDS", "900")))
+    except ValueError:
+        return 900.0
 
 
 def utcnow_iso() -> str:
@@ -166,6 +175,9 @@ class LocalGraphStore:
         conn = self._connect()
         try:
             conn.executescript(SCHEMA)
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(episodes)").fetchall()}
+            if "claim_token" not in columns:  # database made before claim renewal existed
+                conn.execute("ALTER TABLE episodes ADD COLUMN claim_token TEXT")
         finally:
             conn.close()
 
@@ -279,37 +291,68 @@ class LocalGraphStore:
             "SELECT COUNT(*) FROM episodes WHERE processed=0 AND hold=0"
         ).fetchone()[0]
 
-    def claim_next_episode(self, lease_seconds: float = 900.0, max_attempts: int = 3) -> Optional[dict]:
-        """Atomically claim one runnable episode (oldest first)."""
+    def claim_next_episode(self, lease_seconds: Optional[float] = None, max_attempts: int = 3) -> Optional[dict]:
+        """Atomically claim one runnable episode (oldest first).
+
+        The returned dict carries a fresh ``claim_token``. Only the holder of that
+        token may renew the claim or finish the episode.
+        """
+        lease = claim_lease_seconds() if lease_seconds is None else lease_seconds
         now = time.time()
+        token = new_uuid()
         while True:
             with self.transaction() as c:
                 row = c.execute(
                     "SELECT uuid, attempts, claimed_pid, claimed_at FROM episodes "
                     "WHERE processed=0 AND hold=0 AND (claimed_pid IS NULL OR claimed_at < ?) "
                     "ORDER BY rowid LIMIT 1",
-                    (now - lease_seconds,),
+                    (now - lease,),
                 ).fetchone()
                 if row is None:
                     return None
                 if row["attempts"] >= max_attempts:
                     c.execute(
-                        "UPDATE episodes SET processed=1, error=?, claimed_pid=NULL WHERE uuid=?",
+                        "UPDATE episodes SET processed=1, error=?, claimed_pid=NULL, claim_token=NULL "
+                        "WHERE uuid=?",
                         ("abandoned after repeated worker failures", row["uuid"]),
                     )
                     continue
                 c.execute(
-                    "UPDATE episodes SET claimed_pid=?, claimed_at=?, attempts=attempts+1 WHERE uuid=?",
-                    (os.getpid(), now, row["uuid"]),
+                    "UPDATE episodes SET claimed_pid=?, claimed_at=?, claim_token=?, attempts=attempts+1 "
+                    "WHERE uuid=?",
+                    (os.getpid(), now, token, row["uuid"]),
                 )
             return self.get_episode(row["uuid"])
 
-    def finish_episode(self, ep_uuid: str, error: Optional[str] = None) -> None:
+    def renew_claim(self, ep_uuid: str, claim_token: str) -> bool:
+        """Extend a claim. False when the claim is no longer ours (taken over, released or finished)."""
         with self.transaction() as c:
-            c.execute(
-                "UPDATE episodes SET processed=1, error=?, claimed_pid=NULL WHERE uuid=?",
-                (error, ep_uuid),
+            cur = c.execute(
+                "UPDATE episodes SET claimed_at=? WHERE uuid=? AND claim_token=? AND processed=0",
+                (time.time(), ep_uuid, claim_token),
             )
+            return cur.rowcount > 0
+
+    def owns_claim(self, ep_uuid: str, claim_token: str) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM episodes WHERE uuid=? AND claim_token=? AND processed=0",
+            (ep_uuid, claim_token),
+        ).fetchone()
+        return row is not None
+
+    def finish_episode(self, ep_uuid: str, error: Optional[str] = None,
+                       claim_token: Optional[str] = None) -> bool:
+        """Mark an episode processed. With a claim token, only if that claim is still ours.
+
+        Returns False (and changes nothing) when the claim was lost.
+        """
+        sql = "UPDATE episodes SET processed=1, error=?, claimed_pid=NULL, claim_token=NULL WHERE uuid=?"
+        params: list[Any] = [error, ep_uuid]
+        if claim_token is not None:
+            sql += " AND claim_token=? AND processed=0"
+            params.append(claim_token)
+        with self.transaction() as c:
+            return c.execute(sql, params).rowcount > 0
 
     def release_dead_claims(self, include_self: bool = False) -> int:
         """Free episodes claimed by processes that no longer exist."""
@@ -326,7 +369,7 @@ class LocalGraphStore:
                     dead = not _pid_alive(pid)
                 if dead:
                     cur = c.execute(
-                        "UPDATE episodes SET claimed_pid=NULL WHERE processed=0 AND claimed_pid=?",
+                        "UPDATE episodes SET claimed_pid=NULL, claim_token=NULL WHERE processed=0 AND claimed_pid=?",
                         (pid,),
                     )
                     released += cur.rowcount

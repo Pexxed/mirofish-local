@@ -23,9 +23,9 @@ IDLE_POLL_SECONDS = 0.5
 
 def worker_count() -> int:
     try:
-        return max(1, int(os.environ.get("LOCAL_GRAPH_WORKERS", "1")))
+        return max(1, int(os.environ.get("LOCAL_GRAPH_WORKERS", "3")))
     except ValueError:
-        return 1
+        return 3
 
 
 class WorkerPool:

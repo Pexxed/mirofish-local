@@ -1,3 +1,8 @@
+# mirofish-local fork (2026-11-28): this test needs the Zep Cloud SDK, which the fork no longer installs.
+import pytest
+
+pytest.importorskip("zep_cloud", reason="zep_cloud is not installed: this fork uses the local graph store")
+
 from types import SimpleNamespace
 
 from app.services.zep_entity_reader import ZepEntityReader
