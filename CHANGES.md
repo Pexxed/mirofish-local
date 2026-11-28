@@ -57,3 +57,29 @@ OpenAI-compatible LLM (`LLM_BASE_URL`), one call per episode.
 ### Added
 
 - `backend/tests/test_local_graph_build.py` - tests for all of the above (fake extractors, no network).
+
+## 2026-11-28 - package F2: run settings, verdict, meta, serving, offline token counter
+
+### Added
+
+- `backend/app/api/consumer.py` - `GET /api/meta` (service, api version 1, version from `pyproject.toml`, git short hash read once at start-up or `unknown`, capabilities, effective settings; capability `embed` when the built front end exists) and the verdict endpoints `POST /api/consumer/verdict`, `GET /api/consumer/verdict/<simulation_id>`.
+- `backend/app/services/consumer_verdict.py` - the fixed English question, tolerant parsing and validation of answers, action counts, `verdict.json` storage (atomic write), the `interview` path (one batch interview through the simulation's IPC, same call as `/api/simulation/interview/batch`, without the Chinese prompt prefix) and the `direct` path (one model call per persona, persona and project text as data between random markers, at most 3,000 characters of project text). A failed interview falls back to `direct`.
+- `backend/app/serving.py` - serves the built front end under `/consumers/` (index fallback for unknown paths, 404 text without a build, no path traversal), `GET /` redirects, WSGI middleware answering `/consumers/api/*` as `/api/*`.
+- `backend/scripts/offline_token_counter.py` - camel token counter estimating characters / 4, no download.
+- `backend/tests/test_consumer_api.py` - tests for all of the above (no network, fake model and IPC).
+
+### Changed
+
+- `backend/app/config.py` - run settings `MIROFISH_ROUNDS` (3), `MIROFISH_MAX_PERSONAS` (8), `MIROFISH_PLATFORMS` (`reddit`), `MIROFISH_REPORT_SECTIONS` (2), `MIROFISH_REPORT_TOOL_CALLS` (3), `MIROFISH_LANGUAGE` (`en`), `MIROFISH_STATIC_DIR`; `FLASK_HOST` / `FLASK_PORT` moved here (default port 5841, was 5001). Invalid values fall back to the defaults.
+- `backend/run.py` - host and port from `Config`.
+- `backend/app/__init__.py` - CORS only for `http://127.0.0.1:<port>` and `http://localhost:<port>` (was `*`); registers the new blueprints, the front end and the alias.
+- `backend/app/api/__init__.py` - new blueprints `consumer_bp`, `meta_bp`.
+- `backend/app/api/simulation.py` - `/start` applies the rounds cap (`max_rounds_applied` reports the effective value).
+- `backend/app/services/simulation_runner.py` - `effective_max_rounds()`: `MIROFISH_ROUNDS` is a cap that a caller's `max_rounds` can only lower, also when none is sent; the simulation process runs with `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `DO_NOT_TRACK=1` and without `AGENTOPS_API_KEY` unless `MIROFISH_ALLOW_DOWNLOADS=1`.
+- `backend/app/services/simulation_manager.py` - `prepare_simulation` keeps the first `MIROFISH_MAX_PERSONAS` entities (graph order is by row id, so stable) before profiles and config are generated; `entities_count` and the entity types follow.
+- `backend/app/services/report_agent.py` - the outline is capped at `MIROFISH_REPORT_SECTIONS` sections (the system prompt also says so; the fallback outline is capped too); `tool_call_limits()` returns (min, max) with max = `MIROFISH_REPORT_TOOL_CALLS` and min = `min(3, max)`: upstream demands 3 tool calls before it accepts a section, which a maximum below 3 could never satisfy (the loop would burn its iterations on refusals and end in the forced final answer); the iteration limit is `max(5, max + 2)`.
+- `backend/app/utils/locale.py` - `default_locale()` (`MIROFISH_LANGUAGE`, `en` if unknown) replaces the fixed `zh` for a missing or unknown `Accept-Language` header (the first language tag's primary subtag is now recognised, e.g. `zh-CN`), in background threads, and as the fallback for missing locale data.
+- `backend/app/services/simulation_config_generator.py` - fallback reasoning text in English and neutral wording in comments; the default hours were already a plain day/evening rhythm and are unchanged; one sentence added to the time and agent system prompts saying that hours are the audience's local hours and that the UTC+8 mention is only an example. The Chinese prompts are otherwise untouched.
+- `backend/scripts/run_parallel_simulation.py`, `run_reddit_simulation.py`, `run_twitter_simulation.py` - `ModelFactory.create(...)` gets `token_counter=` the offline counter (`MIROFISH_TIKTOKEN=1` opts out).
+- `README.md` - settings table, `/api/meta`, verdict, `/consumers/` serving, offline token counter.
+

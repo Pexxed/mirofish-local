@@ -879,6 +879,7 @@ class ReportAgent:
     """
     
     # 最大工具调用次数（每个章节）
+    # mirofish-local fork: the real limits come from MIROFISH_REPORT_TOOL_CALLS, see tool_call_limits()
     MAX_TOOL_CALLS_PER_SECTION = 5
     
     # 最大反思轮数
@@ -1173,6 +1174,23 @@ class ReportAgent:
         cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
         return cleaned.strip()
 
+    @staticmethod
+    def tool_call_limits() -> tuple:
+        """(minimum, maximum) tool calls per report section.
+
+        mirofish-local fork: the maximum is MIROFISH_REPORT_TOOL_CALLS. Upstream also demands a
+        minimum of 3 calls before it accepts a final answer; the minimum is lowered to the maximum
+        when the maximum is smaller, so a small setting cannot make the loop wait for calls it
+        refuses to allow.
+        """
+        maximum = Config.REPORT_TOOL_CALLS
+        return min(3, maximum), maximum
+
+    @staticmethod
+    def cap_sections(sections: list) -> list:
+        """At most MIROFISH_REPORT_SECTIONS sections (the first ones)."""
+        return list(sections)[:Config.REPORT_SECTIONS]
+
     def plan_outline(
         self, 
         progress_callback: Optional[Callable] = None
@@ -1203,6 +1221,11 @@ class ReportAgent:
             progress_callback("planning", 30, t('progress.generatingOutline'))
         
         system_prompt = f"{PLAN_SYSTEM_PROMPT}\n\n{get_language_instruction()}"
+        # mirofish-local fork: the section limit of this run overrides the 2-5 above
+        system_prompt += (
+            f"\n\nSection limit for this run: write at most {Config.REPORT_SECTIONS} "
+            f"section(s); this overrides the minimum and maximum above."
+        )
         user_prompt = PLAN_USER_PROMPT_TEMPLATE.format(
             simulation_requirement=self.simulation_requirement,
             total_nodes=context.get('graph_statistics', {}).get('total_nodes', 0),
@@ -1235,13 +1258,13 @@ class ReportAgent:
             outline = ReportOutline(
                 title=response.get("title", "模拟分析报告"),
                 summary=response.get("summary", ""),
-                sections=sections
+                sections=self.cap_sections(sections)
             )
             
             if progress_callback:
                 progress_callback("planning", 100, t('progress.outlinePlanComplete'))
             
-            logger.info(t('report.outlinePlanDone', count=len(sections)))
+            logger.info(t('report.outlinePlanDone', count=len(outline.sections)))
             return outline
             
         except Exception as e:
@@ -1250,11 +1273,11 @@ class ReportAgent:
             return ReportOutline(
                 title="未来预测报告",
                 summary="基于模拟预测的未来趋势与风险分析",
-                sections=[
+                sections=self.cap_sections([
                     ReportSection(title="预测场景与核心发现"),
                     ReportSection(title="人群行为预测分析"),
                     ReportSection(title="趋势展望与风险提示")
-                ]
+                ])
             )
     
     def _generate_section_react(
@@ -1323,8 +1346,9 @@ class ReportAgent:
         
         # ReACT循环
         tool_calls_count = 0
-        max_iterations = 5  # 最大迭代轮数
-        min_tool_calls = 3  # 最少工具调用次数
+        min_tool_calls, max_tool_calls = self.tool_call_limits()  # 最少/最多工具调用次数
+        # one iteration per tool call plus room for the answer and a retry
+        max_iterations = max(5, max_tool_calls + 2)  # 最大迭代轮数
         conflict_retries = 0  # 工具调用与Final Answer同时出现的连续冲突次数
         used_tools = set()  # 记录已调用过的工具名
         all_tools = {"insight_forge", "panorama_search", "quick_search", "interview_agents"}
@@ -1337,7 +1361,7 @@ class ReportAgent:
                 progress_callback(
                     "generating", 
                     int((iteration / max_iterations) * 100),
-                    t('progress.deepSearchAndWrite', current=tool_calls_count, max=self.MAX_TOOL_CALLS_PER_SECTION)
+                    t('progress.deepSearchAndWrite', current=tool_calls_count, max=max_tool_calls)
                 )
             
             # 调用LLM
@@ -1445,14 +1469,14 @@ class ReportAgent:
             # ── 情况2：LLM 尝试调用工具 ──
             if has_tool_calls:
                 # 工具额度已耗尽 → 明确告知，要求输出 Final Answer
-                if tool_calls_count >= self.MAX_TOOL_CALLS_PER_SECTION:
+                if tool_calls_count >= max_tool_calls:
                     cleaned_response = ReportAgent._strip_fake_tool_results(response)
                     messages.append({"role": "assistant", "content": cleaned_response})
                     messages.append({
                         "role": "user",
                         "content": REACT_TOOL_LIMIT_MSG.format(
                             tool_calls_count=tool_calls_count,
-                            max_tool_calls=self.MAX_TOOL_CALLS_PER_SECTION,
+                            max_tool_calls=max_tool_calls,
                         ),
                     })
                     continue
@@ -1492,7 +1516,7 @@ class ReportAgent:
                 # 构建未使用工具提示
                 unused_tools = all_tools - used_tools
                 unused_hint = ""
-                if unused_tools and tool_calls_count < self.MAX_TOOL_CALLS_PER_SECTION:
+                if unused_tools and tool_calls_count < max_tool_calls:
                     unused_hint = REACT_UNUSED_TOOLS_HINT.format(unused_list="、".join(unused_tools))
 
                 cleaned_response = ReportAgent._strip_fake_tool_results(response)
@@ -1503,7 +1527,7 @@ class ReportAgent:
                         tool_name=call["name"],
                         result=result,
                         tool_calls_count=tool_calls_count,
-                        max_tool_calls=self.MAX_TOOL_CALLS_PER_SECTION,
+                        max_tool_calls=max_tool_calls,
                         used_tools_str=", ".join(used_tools),
                         unused_hint=unused_hint,
                     ),

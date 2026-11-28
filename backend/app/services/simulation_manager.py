@@ -8,7 +8,7 @@ import os
 import json
 import shutil
 from typing import Dict, Any, List, Optional
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 
@@ -123,6 +123,20 @@ class SimulationState:
             "config_generated": self.config_generated,
             "error": self.error,
         }
+
+
+def cap_filtered_entities(filtered, limit: int):
+    """Return ``filtered`` reduced to its first ``limit`` entities (same order), counts and types updated."""
+    if limit is None or len(filtered.entities) <= limit:
+        return filtered
+    kept = list(filtered.entities[:limit])
+    types = {label for entity in kept for label in entity.labels if label in filtered.entity_types}
+    return replace(
+        filtered,
+        entities=kept,
+        entity_types=types,
+        filtered_count=len(kept),
+    )
 
 
 class SimulationManager:
@@ -302,6 +316,9 @@ class SimulationManager:
                 enrich_with_edges=True
             )
             
+            # mirofish-local fork: keep the first MIROFISH_MAX_PERSONAS entities (graph order is stable)
+            filtered = cap_filtered_entities(filtered, Config.MAX_PERSONAS)
+
             state.entities_count = filtered.filtered_count
             state.entity_types = list(filtered.entity_types)
             

@@ -130,6 +130,9 @@ except ImportError as e:
     print("请先安装: pip install oasis-ai camel-ai")
     sys.exit(1)
 
+# mirofish-local fork: token counter that needs no download (this folder is on sys.path: the script is run in place)
+from offline_token_counter import token_counter_kwargs  # noqa: E402
+
 
 # IPC相关常量
 IPC_COMMANDS_DIR = "ipc_commands"
@@ -464,6 +467,8 @@ class RedditSimulationRunner:
         return ModelFactory.create(
             model_platform=ModelPlatformType.OPENAI,
             model_type=llm_model,
+            # mirofish-local fork: no tiktoken download (see offline_token_counter.py; MIROFISH_TIKTOKEN=1 opts out)
+            **token_counter_kwargs(),
         )
     
     def _get_active_agents_for_round(

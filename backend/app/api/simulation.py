@@ -1585,6 +1585,9 @@ def start_simulation():
                 "error": t('api.invalidPlatform', platform=platform)
             }), 400
 
+        # mirofish-local fork: MIROFISH_ROUNDS caps the rounds (max_rounds can only lower it)
+        max_rounds = SimulationRunner.effective_max_rounds(max_rounds)
+
         # 检查模拟是否已准备好
         manager = SimulationManager()
         state = manager.get_simulation(simulation_id)

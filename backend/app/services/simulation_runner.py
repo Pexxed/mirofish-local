@@ -285,6 +285,14 @@ class SimulationRunner:
                 sync_error,
             )
     
+    @staticmethod
+    def effective_max_rounds(requested: Optional[int]) -> int:
+        """Rounds to run at most: the configured cap, lowered (never raised) by the caller's value."""
+        cap = Config.ROUNDS
+        if requested is not None and requested > 0:
+            return min(cap, int(requested))
+        return cap
+
     @classmethod
     def get_run_state(cls, simulation_id: str) -> Optional[SimulationRunState]:
         """获取运行状态"""
@@ -393,6 +401,10 @@ class SimulationRunner:
         sim_dir = os.path.join(cls.RUN_STATE_DIR, simulation_id)
         config_path = os.path.join(sim_dir, "simulation_config.json")
         
+        # mirofish-local fork: MIROFISH_ROUNDS is an upper limit; a caller's max_rounds can only lower it
+        # (and it applies when the caller sends none).
+        max_rounds = cls.effective_max_rounds(max_rounds)
+
         if not os.path.exists(config_path):
             raise ValueError(f"模拟配置不存在，请先调用 /prepare 接口")
         
@@ -533,6 +545,13 @@ class SimulationRunner:
             env = os.environ.copy()
             env['PYTHONUTF8'] = '1'  # Python 3.7+ 支持，让所有 open() 默认使用 UTF-8
             env['PYTHONIOENCODING'] = 'utf-8'  # 确保 stdout/stderr 使用 UTF-8
+            # mirofish-local fork: keep the simulation process off the internet (model downloads,
+            # telemetry). MIROFISH_ALLOW_DOWNLOADS=1 restores upstream behaviour.
+            if os.environ.get('MIROFISH_ALLOW_DOWNLOADS') != '1':
+                env['HF_HUB_OFFLINE'] = '1'
+                env['TRANSFORMERS_OFFLINE'] = '1'
+                env['DO_NOT_TRACK'] = '1'
+                env.pop('AGENTOPS_API_KEY', None)
             
             # 设置工作目录为模拟目录（数据库等文件会生成在此）
             # 使用 start_new_session=True 创建新的进程组，确保可以通过 os.killpg 终止所有子进程

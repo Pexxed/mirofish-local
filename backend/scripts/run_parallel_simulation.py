@@ -173,6 +173,9 @@ except ImportError as e:
     print("请先安装: pip install oasis-ai camel-ai")
     sys.exit(1)
 
+# mirofish-local fork: token counter that needs no download (this folder is on sys.path: the script is run in place)
+from offline_token_counter import token_counter_kwargs  # noqa: E402
+
 
 # Twitter可用动作（不包含INTERVIEW，INTERVIEW只能通过ManualAction手动触发）
 TWITTER_ACTIONS = [
@@ -1034,6 +1037,8 @@ def create_model(config: Dict[str, Any], use_boost: bool = False):
     return ModelFactory.create(
         model_platform=ModelPlatformType.OPENAI,
         model_type=llm_model,
+        # mirofish-local fork: no tiktoken download (see offline_token_counter.py; MIROFISH_TIKTOKEN=1 opts out)
+        **token_counter_kwargs(),
     )
 
 

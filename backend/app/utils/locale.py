@@ -20,6 +20,25 @@ for filename in os.listdir(_locales_dir):
             _translations[locale_name] = json.load(f)
 
 
+def default_locale() -> str:
+    """Locale used when a request names none we know, and in background threads.
+
+    mirofish-local fork: MIROFISH_LANGUAGE (default ``en``) instead of upstream's fixed ``zh``.
+    """
+    from ..config import Config
+
+    return Config.LANGUAGE if Config.LANGUAGE in _translations else 'en'
+
+
+def _locale_from_header(raw: str) -> str:
+    """Pick a known locale from an Accept-Language value, else the default."""
+    if raw in _translations:
+        return raw
+    # "en-US,en;q=0.9" -> "en": first listed tag, primary subtag only
+    first = (raw or '').split(',')[0].split(';')[0].strip().lower().split('-')[0]
+    return first if first in _translations else default_locale()
+
+
 def set_locale(locale: str):
     """Set locale for current thread. Call at the start of background threads."""
     _thread_local.locale = locale
@@ -27,14 +46,13 @@ def set_locale(locale: str):
 
 def get_locale() -> str:
     if has_request_context():
-        raw = request.headers.get('Accept-Language', 'zh')
-        return raw if raw in _translations else 'zh'
-    return getattr(_thread_local, 'locale', 'zh')
+        return _locale_from_header(request.headers.get('Accept-Language', ''))
+    return getattr(_thread_local, 'locale', None) or default_locale()
 
 
 def t(key: str, **kwargs) -> str:
     locale = get_locale()
-    messages = _translations.get(locale, _translations.get('zh', {}))
+    messages = _translations.get(locale, _translations.get(default_locale(), {}))
 
     value = messages
     for part in key.split('.'):
@@ -65,5 +83,5 @@ def t(key: str, **kwargs) -> str:
 
 def get_language_instruction() -> str:
     locale = get_locale()
-    lang_config = _languages.get(locale, _languages.get('zh', {}))
-    return lang_config.get('llmInstruction', '请使用中文回答。')
+    lang_config = _languages.get(locale, _languages.get(default_locale(), {}))
+    return lang_config.get('llmInstruction', 'Please respond in English.')
