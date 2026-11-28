@@ -20,7 +20,7 @@ from ..services.simulation_runner import (
 )
 from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
 from ..utils.logger import get_logger
-from ..utils.locale import t, get_locale, set_locale
+from ..utils.locale import t, get_locale, set_locale, localized
 from ..utils.zep_lifecycle import get_graph_readers, graph_lifecycle_lock
 from ..models.project import ProjectManager
 
@@ -53,6 +53,10 @@ def _get_default_platform(simulation_id: str) -> str:
 # Interview prompt 优化前缀
 # 添加此前缀可以避免Agent调用工具，直接用文本回复
 INTERVIEW_PROMPT_PREFIX = "结合你的人设、所有的过往记忆与行动，不调用任何工具直接用文本回复我："
+# mirofish-local fork: English instruction unless the request language is Chinese
+INTERVIEW_PROMPT_PREFIX_EN = (
+    "Using your persona and all your past memories and actions, reply to me in plain text without calling any tool: "
+)
 
 
 def optimize_interview_prompt(prompt: str) -> str:
@@ -68,9 +72,9 @@ def optimize_interview_prompt(prompt: str) -> str:
     if not prompt:
         return prompt
     # 避免重复添加前缀
-    if prompt.startswith(INTERVIEW_PROMPT_PREFIX):
+    if prompt.startswith((INTERVIEW_PROMPT_PREFIX, INTERVIEW_PROMPT_PREFIX_EN)):
         return prompt
-    return f"{INTERVIEW_PROMPT_PREFIX}{prompt}"
+    return f"{localized(INTERVIEW_PROMPT_PREFIX, INTERVIEW_PROMPT_PREFIX_EN)}{prompt}"
 
 
 # ============== 实体读取接口 ==============
@@ -293,12 +297,24 @@ def _check_simulation_prepared(simulation_id: str) -> tuple:
         return False, {"reason": "模拟目录不存在"}
     
     # 必要文件列表（不包括脚本，脚本位于 backend/scripts/）
-    required_files = [
-        "state.json",
-        "simulation_config.json",
-        "reddit_profiles.json",
-        "twitter_profiles.csv"
-    ]
+    # mirofish-local fork: only the profile files of the enabled platforms are required (a reddit-only
+    # simulation never writes twitter_profiles.csv, so upstream could never see it as prepared again
+    # and /start answered "call /prepare first" after a stop)
+    enabled = {"enable_twitter": True, "enable_reddit": True}
+    try:
+        import json as _json
+        with open(os.path.join(simulation_dir, "state.json"), 'r', encoding='utf-8') as _f:
+            _data = _json.load(_f)
+        for _key in enabled:
+            if isinstance(_data.get(_key), bool):
+                enabled[_key] = _data[_key]
+    except Exception:
+        pass
+    required_files = ["state.json", "simulation_config.json"]
+    if enabled["enable_reddit"] or not enabled["enable_twitter"]:
+        required_files.append("reddit_profiles.json")
+    if enabled["enable_twitter"]:
+        required_files.append("twitter_profiles.csv")
     
     # 检查文件是否存在
     existing_files = []

@@ -49,6 +49,29 @@ CHINA_TIMEZONE_CONFIG = {
 }
 
 
+# A run of at most a simulated day gets the flat schedule (longer runs keep the daily rhythm)
+FLAT_SCHEDULE_MAX_ROUNDS = 24
+
+
+def apply_flat_schedule(time_config, agent_configs, min_active_agents: int) -> None:
+    """Make every simulated hour count (mirofish-local fork).
+
+    No peak or off-peak hours and all multipliers 1, every agent active in all 24 hours, and
+    ``min_active_agents`` agents acting per round (the scripts never pick more than there are).
+    """
+    time_config.peak_hours = []
+    time_config.off_peak_hours = []
+    time_config.morning_hours = []
+    time_config.work_hours = []
+    time_config.peak_activity_multiplier = 1.0
+    time_config.off_peak_activity_multiplier = 1.0
+    time_config.morning_activity_multiplier = 1.0
+    time_config.work_activity_multiplier = 1.0
+    time_config.min_active_agents = max(0, int(min_active_agents))
+    for agent in agent_configs:
+        agent.active_hours = list(range(24))
+
+
 @dataclass
 class AgentActivityConfig:
     """单个Agent的活动配置"""
@@ -109,6 +132,9 @@ class TimeSimulationConfig:
     # 工作时段
     work_hours: List[int] = field(default_factory=lambda: [9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
     work_activity_multiplier: float = 0.7
+
+    # mirofish-local fork: at least this many agents act every round (0 = upstream selection only)
+    min_active_agents: int = 0
 
 
 @dataclass
@@ -327,6 +353,11 @@ class SimulationConfigGenerator:
             all_agent_configs.extend(batch_configs)
         
         reasoning_parts.append(t('progress.agentConfigResult', count=len(all_agent_configs)))
+
+        # mirofish-local fork: small runs get a flat schedule (see apply_flat_schedule)
+        if Config.FLAT_SCHEDULE and Config.ROUNDS <= FLAT_SCHEDULE_MAX_ROUNDS:
+            apply_flat_schedule(time_config, all_agent_configs, Config.MIN_ACTIVE_AGENTS)
+            reasoning_parts.append("Flat schedule: every hour active, every agent active all day")
         
         # ========== 为初始帖子分配发布者 Agent ==========
         logger.info("为初始帖子分配合适的发布者 Agent...")

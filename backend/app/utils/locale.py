@@ -41,7 +41,8 @@ def _locale_from_header(raw: str) -> str:
 
 def set_locale(locale: str):
     """Set locale for current thread. Call at the start of background threads."""
-    _thread_local.locale = locale
+    # mirofish-local fork: None (or empty) means the configured default language
+    _thread_local.locale = locale or None
 
 
 def get_locale() -> str:
@@ -85,3 +86,12 @@ def get_language_instruction() -> str:
     locale = get_locale()
     lang_config = _languages.get(locale, _languages.get(default_locale(), {}))
     return lang_config.get('llmInstruction', 'Please respond in English.')
+
+
+def localized(zh: str, en: str) -> str:
+    """Text for the current locale: the Chinese original for ``zh``, English for everything else.
+
+    mirofish-local fork: used for the few fixed Chinese strings that end up in what a player can read
+    (default persona text, fallback report titles, the interview instruction).
+    """
+    return zh if get_locale() == 'zh' else en

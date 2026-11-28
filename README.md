@@ -240,6 +240,9 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
   | `MIROFISH_REPORT_TOOL_CALLS` | 3 | Tool calls per report section. Upstream also wants at least 3 calls before it accepts a section; the minimum is lowered to this setting when it is smaller. |
   | `MIROFISH_LANGUAGE` | `en` | Language used when a request has no known `Accept-Language`, and in background threads (upstream: `zh`). Only `en` and `zh` have message files. |
   | `MIROFISH_CHUNK_SIZE`, `MIROFISH_MAX_FAILED_CHUNKS` | 1800, 0.25 | See above. |
+  | `MIROFISH_FLAT_SCHEDULE`, `MIROFISH_MIN_ACTIVE_AGENTS` | on, 5 | For runs of at most 24 rounds every simulated hour is active, every agent is active all day and at least N agents act per round (otherwise the generated daily rhythm can leave the first hours empty and no model is called). |
+  | `MIROFISH_MAX_ORGANISATIONS` | 2 | When `MIROFISH_MAX_PERSONAS` cuts, individuals come first; at most this many organisations (newspaper, retailer, institute ...) fill the rest. |
+  | `MIROFISH_REPORT_FEED`, `MIROFISH_REPORT_INTERVIEWS` | on, off | The report agent gets the posts and comments of the simulation as a tool (no model call); its interview tool costs many model calls and is off. With the defaults a report needs at most 15 model calls. |
   | `FLASK_HOST`, `FLASK_PORT` | `127.0.0.1`, 5841 | Address of the service (upstream port: 5001). Debug is off unless `FLASK_DEBUG=true`. |
   | `MIROFISH_STATIC_DIR` | `frontend/dist` | Built front end; a relative value is resolved against the repository root. |
 
@@ -254,7 +257,7 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
   (poll `GET /api/graph/task/<task_id>`; `result` is the verdict). `GET /api/consumer/verdict/<simulation_id>`
   returns the stored verdict or 404. Every persona gets one fixed English question and must answer with a
   JSON object with the keys `intent` (0 to 10), `feeling` (-2 to 2), `reason`, `topics`. If the simulation
-  process is still waiting for commands the question goes out as one batch interview (first of
+  process is still waiting for commands (the run status turns `completed` as soon as every enabled platform has finished its rounds, the process stays up until `close-env`; start with `platform: "parallel"`) the question goes out as one batch interview (first of
   `MIROFISH_PLATFORMS`); otherwise, or if the interview fails, each persona gets one model call built from
   its stored profile and up to 3,000 characters of the project's text, both marked as data. Replies are
   parsed tolerantly and checked (out-of-range numbers become `null`; an answer with both numbers `null`

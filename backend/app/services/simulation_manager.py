@@ -5,6 +5,7 @@ OASIS模拟管理器
 """
 
 import os
+import re
 import json
 import shutil
 from typing import Dict, Any, List, Optional
@@ -125,11 +126,38 @@ class SimulationState:
         }
 
 
-def cap_filtered_entities(filtered, limit: int):
-    """Return ``filtered`` reduced to its first ``limit`` entities (same order), counts and types updated."""
+ORGANISATION_WORDS = {
+    "organization", "organisation", "org", "company", "corporation", "corp", "firm", "business", "enterprise",
+    "institute", "institution", "agency", "media", "outlet", "newspaper", "news", "press", "publisher",
+    "publication", "magazine", "broadcaster", "channel", "website", "platform", "retailer", "retail", "store",
+    "shop", "supermarket", "discounter", "brand", "manufacturer", "vendor", "supplier", "bank", "government",
+    "ministry", "authority", "regulator", "department", "office", "university", "school", "college", "ngo",
+    "association", "union", "group", "committee", "party", "foundation", "council", "laboratory", "lab",
+    "studio", "club",
+}
+
+
+def is_organisation_type(entity_type) -> bool:
+    """True for entity types that name an organisation (newspaper, retailer, institute ...), judged by the
+    words of the type name (CamelCase split). Anything else counts as an individual."""
+    words = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", str(entity_type or ""))
+    return any(word.lower() in ORGANISATION_WORDS for word in words)
+
+
+def cap_filtered_entities(filtered, limit: int, max_organisations: int = 2):
+    """Return ``filtered`` reduced to ``limit`` entities, counts and types updated.
+
+    Individuals come first (graph order, which is stable), then at most ``max_organisations`` organisations
+    to fill what is left; the kept entities stay in graph order. Nothing changes when it already fits.
+    """
     if limit is None or len(filtered.entities) <= limit:
         return filtered
-    kept = list(filtered.entities[:limit])
+    people = [e for e in filtered.entities if not is_organisation_type(e.get_entity_type())]
+    organisations = [e for e in filtered.entities if is_organisation_type(e.get_entity_type())]
+    chosen = people[:limit]
+    chosen += organisations[: max(0, min(max_organisations, limit - len(chosen)))]
+    keep = {id(e) for e in chosen}
+    kept = [e for e in filtered.entities if id(e) in keep]
     types = {label for entity in kept for label in entity.labels if label in filtered.entity_types}
     return replace(
         filtered,
@@ -316,8 +344,8 @@ class SimulationManager:
                 enrich_with_edges=True
             )
             
-            # mirofish-local fork: keep the first MIROFISH_MAX_PERSONAS entities (graph order is stable)
-            filtered = cap_filtered_entities(filtered, Config.MAX_PERSONAS)
+            # mirofish-local fork: keep MIROFISH_MAX_PERSONAS entities, individuals first (graph order is stable)
+            filtered = cap_filtered_entities(filtered, Config.MAX_PERSONAS, Config.MAX_ORGANISATIONS)
 
             state.entities_count = filtered.filtered_count
             state.entity_types = list(filtered.entity_types)

@@ -237,6 +237,8 @@ class SimulationRunner:
     _finalization_locks: Dict[str, threading.Lock] = {}
     _finalization_locks_guard = threading.Lock()
     _manual_stop_requests: set[str] = set()
+    # mirofish-local fork: platforms the run was started with, simulation_id -> {"twitter", "reddit"}
+    _enabled_platforms: Dict[str, set] = {}
 
     @classmethod
     def _finalization_lock(cls, simulation_id: str) -> threading.Lock:
@@ -483,8 +485,14 @@ class SimulationRunner:
             state.reddit_running = True
         else:
             script_name = "run_parallel_simulation.py"
-            state.twitter_running = True
-            state.reddit_running = True
+            # mirofish-local fork: only the platforms the simulation was created with count as running
+            # (upstream marked both, so a reddit-only run showed twitter as running for ever)
+            twitter_on, reddit_on = cls._platforms_enabled_for(simulation_id)
+            state.twitter_running = twitter_on
+            state.reddit_running = reddit_on
+        cls._enabled_platforms[simulation_id] = {
+            name for name, on in (("twitter", state.twitter_running), ("reddit", state.reddit_running)) if on
+        }
         
         script_path = os.path.join(cls.SCRIPTS_DIR, script_name)
         
@@ -545,6 +553,7 @@ class SimulationRunner:
             env = os.environ.copy()
             env['PYTHONUTF8'] = '1'  # Python 3.7+ 支持，让所有 open() 默认使用 UTF-8
             env['PYTHONIOENCODING'] = 'utf-8'  # 确保 stdout/stderr 使用 UTF-8
+            env['PYTHONUNBUFFERED'] = '1'  # mirofish-local fork: simulation.log is written as it happens
             # mirofish-local fork: keep the simulation process off the internet (model downloads,
             # telemetry). MIROFISH_ALLOW_DOWNLOADS=1 restores upstream behaviour.
             if os.environ.get('MIROFISH_ALLOW_DOWNLOADS') != '1':
@@ -636,7 +645,7 @@ class SimulationRunner:
         return state
     
     @classmethod
-    def _monitor_simulation(cls, simulation_id: str, locale: str = 'zh'):
+    def _monitor_simulation(cls, simulation_id: str, locale: Optional[str] = None):
         """监控模拟进程，解析动作日志"""
         set_locale(locale)
         sim_dir = os.path.join(cls.RUN_STATE_DIR, simulation_id)
@@ -672,6 +681,8 @@ class SimulationRunner:
                 
                 # 更新状态
                 cls._save_run_state(state)
+                # mirofish-local fork: terminal status once every enabled platform is done (process stays up)
+                cls.publish_completion_if_finished(simulation_id)
                 time.sleep(2)
             
             # 进程结束后，最后读取一次日志
@@ -695,9 +706,12 @@ class SimulationRunner:
                 if latest_state is not None:
                     state = latest_state
 
+                # mirofish-local fork: COMPLETED may already be published (all platforms done, process
+                # kept alive for interviews); the process ending later (close-env, stop) must not change it.
                 if state.runner_status not in {
                     RunnerStatus.STOPPED,
                     RunnerStatus.FAILED,
+                    RunnerStatus.COMPLETED,
                 }:
                     manual_stop = simulation_id in cls._manual_stop_requests
                     desired_status = (
@@ -898,6 +912,61 @@ class SimulationRunner:
             return position
     
     @classmethod
+    def _platforms_enabled_for(cls, simulation_id: str) -> tuple:
+        """(twitter, reddit) as the simulation was created; both when its state cannot be read."""
+        from .simulation_manager import SimulationManager
+
+        try:
+            sim = SimulationManager().get_simulation(simulation_id)
+        except Exception:
+            sim = None
+        if sim is None or not (sim.enable_twitter or sim.enable_reddit):
+            return True, True
+        return bool(sim.enable_twitter), bool(sim.enable_reddit)
+
+    @classmethod
+    def publish_completion_if_finished(cls, simulation_id: str) -> bool:
+        """Turn the run status to COMPLETED as soon as every enabled platform has finished its rounds.
+
+        mirofish-local fork: the simulation process stays alive in its wait mode after the last round
+        (interviews and env-status need it), so waiting for the process to exit would keep the status
+        at "running" for ever. Returns True when the status was published by this call.
+        """
+        with cls._finalization_lock(simulation_id):
+            state = cls.get_run_state(simulation_id)
+            if state is None or state.runner_status != RunnerStatus.RUNNING:
+                return False
+            if simulation_id in cls._manual_stop_requests or not cls._check_all_platforms_completed(state):
+                return False
+            if cls._graph_memory_enabled.get(simulation_id, False):
+                # Same ingestion barrier as at process exit: COMPLETED only after the updater drained.
+                state.runner_status = RunnerStatus.STOPPING
+                cls._save_run_state(state)
+                cls._sync_simulation_status(simulation_id, RunnerStatus.STOPPING)
+                try:
+                    ZepGraphMemoryManager.stop_updater(simulation_id)
+                    cls._graph_memory_enabled.pop(simulation_id, None)
+                except Exception as error:
+                    logger.error(f"停止图谱记忆更新器失败: {error}")
+                    state.runner_status = RunnerStatus.FAILED
+                    state.error = f"Zep图谱写入未完整完成: {error}"
+                    state.twitter_running = False
+                    state.reddit_running = False
+                    state.completed_at = datetime.now().isoformat()
+                    cls._save_run_state(state)
+                    cls._sync_simulation_status(simulation_id, RunnerStatus.FAILED, state.error)
+                    return True
+            state.twitter_running = False
+            state.reddit_running = False
+            state.runner_status = RunnerStatus.COMPLETED
+            state.error = None
+            state.completed_at = datetime.now().isoformat()
+            cls._save_run_state(state)
+            cls._sync_simulation_status(simulation_id, RunnerStatus.COMPLETED)
+            logger.info(f"All enabled platforms finished; run completed, process stays up for interviews: {simulation_id}")
+            return True
+
+    @classmethod
     def _check_all_platforms_completed(cls, state: SimulationRunState) -> bool:
         """
         检查所有启用的平台是否都已完成模拟
@@ -912,8 +981,14 @@ class SimulationRunner:
         reddit_log = os.path.join(sim_dir, "reddit", "actions.jsonl")
         
         # 检查哪些平台被启用（通过文件是否存在判断）
-        twitter_enabled = os.path.exists(twitter_log)
-        reddit_enabled = os.path.exists(reddit_log)
+        # mirofish-local fork: the platforms the run was started with win over the log files
+        started_with = cls._enabled_platforms.get(state.simulation_id)
+        if started_with is not None:
+            twitter_enabled = "twitter" in started_with
+            reddit_enabled = "reddit" in started_with
+        else:
+            twitter_enabled = os.path.exists(twitter_log)
+            reddit_enabled = os.path.exists(reddit_log)
         
         # 如果平台被启用但未完成，则返回 False
         if twitter_enabled and not state.twitter_completed:
@@ -988,6 +1063,16 @@ class SimulationRunner:
             if not state:
                 raise ValueError(f"模拟不存在: {simulation_id}")
             if state.runner_status == RunnerStatus.STOPPED:
+                return state
+
+            # mirofish-local fork: a COMPLETED run whose process is still waiting for commands is stopped
+            # by ending the process; the terminal status stays "completed".
+            live = cls._processes.get(simulation_id)
+            if state.runner_status == RunnerStatus.COMPLETED and live is not None and live.poll() is None:
+                try:
+                    cls._terminate_process(live, simulation_id)
+                except ProcessLookupError:
+                    pass
                 return state
 
             pending_updater = ZepGraphMemoryManager.get_updater(simulation_id)

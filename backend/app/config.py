@@ -43,6 +43,16 @@ def _env_platforms(name, default):
     return seen or list(default)
 
 
+def _env_flag(name, default):
+    """Read a yes/no setting (1/0, true/false, yes/no, on/off); fall back to the default on junk."""
+    raw = (os.environ.get(name) or '').strip().lower()
+    if raw in ('1', 'true', 'yes', 'on'):
+        return True
+    if raw in ('0', 'false', 'no', 'off'):
+        return False
+    return default
+
+
 def _env_language(name, default):
     """Read a two-letter language code; fall back to the default on junk (the locale layer checks it is known)."""
     raw = (os.environ.get(name) or '').strip().lower()
@@ -106,6 +116,17 @@ class Config:
     REPORT_SECTIONS = _env_number('MIROFISH_REPORT_SECTIONS', 2, int, 1)
     # Report: tool calls per section (the minimum before a final answer is accepted is capped by it).
     REPORT_TOOL_CALLS = _env_number('MIROFISH_REPORT_TOOL_CALLS', 3, int, 1)
+    # Small runs: every simulated hour is active, every agent is active all day, no hour multipliers, and at
+    # least MIN_ACTIVE_AGENTS agents act per round. Without it the generated rhythm can mark the first
+    # simulated hours (0, 1, 2 for a 3-round run) as dead hours in which nobody acts and no model is called.
+    FLAT_SCHEDULE = _env_flag('MIROFISH_FLAT_SCHEDULE', True)
+    MIN_ACTIVE_AGENTS = _env_number('MIROFISH_MIN_ACTIVE_AGENTS', 5, int, 0)
+    # At most this many organisations survive the persona cap (individual consumers are kept first).
+    MAX_ORGANISATIONS = _env_number('MIROFISH_MAX_ORGANISATIONS', 2, int, 0)
+    # Report agent: give it the posts and comments of the simulation as a tool (no model call), and
+    # allow its interview_agents tool (many model calls: off by default).
+    REPORT_FEED = _env_flag('MIROFISH_REPORT_FEED', True)
+    REPORT_INTERVIEWS = _env_flag('MIROFISH_REPORT_INTERVIEWS', False)
     # Default language of prompts and messages when a request carries no known Accept-Language.
     LANGUAGE = _env_language('MIROFISH_LANGUAGE', 'en')
 
