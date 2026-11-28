@@ -1,9 +1,12 @@
 import axios from 'axios'
 import i18n from '../i18n'
+import { isEmbed, getToken, checkEmbedRequest } from '../embed'
 
-// 创建axios实例
+// Shared axios instance. The base is relative, so the page works both on the service itself
+// and behind a reverse proxy that forwards /consumers/ verbatim. VITE_API_BASE_URL overrides it.
+// Request paths in api/*.js are relative to this base (they do not start with /api).
 const service = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:5001',
+  baseURL: import.meta.env.VITE_API_BASE_URL || `${import.meta.env.BASE_URL}api`,
   timeout: 300000, // 5分钟超时（本体生成可能需要较长时间）
   headers: {
     'Content-Type': 'application/json'
@@ -13,7 +16,18 @@ const service = axios.create({
 // 请求拦截器
 service.interceptors.request.use(
   config => {
-    config.headers['Accept-Language'] = i18n.global.locale.value
+    if (isEmbed) {
+      // Embed pages are read-only: anything outside the allow-list never leaves the browser.
+      const blocked = checkEmbedRequest(config.method, config.url, config.data)
+      if (blocked) {
+        return Promise.reject(new Error(`Request not allowed in embed mode (${blocked})`))
+      }
+    }
+    config.headers['Accept-Language'] = isEmbed ? 'en' : i18n.global.locale.value
+    const token = getToken()
+    if (token) {
+      config.headers['X-Consumer-Token'] = token
+    }
     return config
   },
   error => {

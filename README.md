@@ -227,6 +227,21 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
   reranking (search is bm25 over SQLite FTS5 with a substring fallback), entities are merged by
   exact name only, and entity summaries are the extraction model's own sentences.
 - The Zep-specific validation script and tests of the original are kept in the tree but do not run.
+- **Embed mode** (front end). `/consumers/run?embed=1&token=<t>&project=<project_id>&sim=<simulation_id>&report=<report_id>&tab=graph|people|feed|report|talk`
+  shows one run in five tabs (Graph, People, Feed, Report, Talk) so a host page can put it in an
+  iframe. `tab` defaults to `graph`; `report` may be left out (it is looked up through the simulation).
+  The page is read-only: no home page, history, language switcher, upload, or any button that
+  creates, prepares, starts, stops, generates, deletes or downloads. The only writes are the two
+  chat calls of the Talk tab (`POST /api/simulation/interview` for one agent, `POST /api/report/chat`),
+  with the input capped at 500 characters and at most the last 10 history entries. The front end is
+  built with base `/consumers/` and calls the API at the relative path `/consumers/api` (override
+  with `VITE_API_BASE_URL`, which then replaces that whole base, including `/api`). The `token` is
+  read once from the page URL, kept in memory, and sent on every API call as header
+  `X-Consumer-Token` together with `Accept-Language: en`; the fork itself never checks it. The
+  theme is graphite and paper white with one muted teal accent, system fonts, English only, no
+  gradients, glow or purple. A small "Verdict" strip shows `GET /api/consumer/verdict/<sim>` when
+  the service has one. Normal (non-embed) pages are unchanged apart from the base path; the web-font
+  link of the original was removed so the page makes no outside request.
 
 The source of this modified version is this repository. If you run it as a network service for
 others, AGPL-3.0 section 13 asks you to offer them its source.

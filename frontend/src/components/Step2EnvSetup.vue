@@ -2,7 +2,7 @@
   <div class="env-setup-panel">
     <div class="scroll-container">
       <!-- Step 01: 模拟实例 -->
-      <div class="step-card" :class="{ 'active': phase === 0, 'completed': phase > 0 }">
+      <div v-if="!embed" class="step-card" :class="{ 'active': phase === 0, 'completed': phase > 0 }">
         <div class="card-header">
           <div class="step-info">
             <span class="step-num">01</span>
@@ -43,7 +43,7 @@
 
       <!-- Step 02: 生成 Agent 人设 -->
       <div class="step-card" :class="{ 'active': phase === 1, 'completed': phase > 1 }">
-        <div class="card-header">
+        <div v-if="!embed" class="card-header">
           <div class="step-info">
             <span class="step-num">02</span>
             <span class="step-title">{{ $t('step2.generateAgentPersona') }}</span>
@@ -56,8 +56,8 @@
         </div>
 
         <div class="card-content">
-          <p class="api-note">POST /api/simulation/prepare</p>
-          <p class="description">
+          <p v-if="!embed" class="api-note">POST /api/simulation/prepare</p>
+          <p v-if="!embed" class="description">
             {{ $t('step2.generateAgentPersonaDesc') }}
           </p>
 
@@ -78,6 +78,7 @@
           </div>
 
           <!-- Profiles List Preview -->
+          <p v-if="embed && profiles.length === 0" class="description">{{ $t('embed.noPeople') }}</p>
           <div v-if="profiles.length > 0" class="profiles-preview">
             <div class="preview-header">
               <span class="preview-title">{{ $t('step2.generatedAgentPersonas') }}</span>
@@ -114,7 +115,7 @@
       </div>
 
       <!-- Step 03: 生成双平台模拟配置 -->
-      <div class="step-card" :class="{ 'active': phase === 2, 'completed': phase > 2 }">
+      <div v-if="!embed" class="step-card" :class="{ 'active': phase === 2, 'completed': phase > 2 }">
         <div class="card-header">
           <div class="step-info">
             <span class="step-num">03</span>
@@ -347,7 +348,7 @@
       </div>
 
       <!-- Step 04: 初始激活编排 -->
-      <div class="step-card" :class="{ 'active': phase === 3, 'completed': phase > 3 }">
+      <div v-if="!embed" class="step-card" :class="{ 'active': phase === 3, 'completed': phase > 3 }">
         <div class="card-header">
           <div class="step-info">
             <span class="step-num">04</span>
@@ -419,7 +420,7 @@
       </div>
 
       <!-- Step 05: 准备完成 -->
-      <div class="step-card" :class="{ 'active': phase === 4 }">
+      <div v-if="!embed" class="step-card" :class="{ 'active': phase === 4 }">
         <div class="card-header">
           <div class="step-info">
             <span class="step-num">05</span>
@@ -616,7 +617,7 @@
     </Transition>
 
     <!-- Bottom Info / Logs -->
-    <div class="system-logs">
+    <div v-if="!embed" class="system-logs">
       <div class="log-header">
         <span class="log-title">SYSTEM DASHBOARD</span>
         <span class="log-id">{{ simulationId || 'NO_SIMULATION' }}</span>
@@ -648,7 +649,9 @@ const props = defineProps({
   simulationId: String,  // 从父组件传入
   projectData: Object,
   graphData: Object,
-  systemLogs: Array
+  systemLogs: Array,
+  // Embed mode: read-only persona list; never creates, prepares or starts anything
+  embed: Boolean
 })
 
 const emit = defineEmits(['go-back', 'next-step', 'add-log', 'update-status'])
@@ -665,6 +668,7 @@ const expectedTotal = ref(null)
 const simulationConfig = ref(null)
 const selectedProfile = ref(null)
 const showProfilesDetail = ref(true)
+const profilesGenerating = ref(false)
 
 // 日志去重：记录上一次输出的关键信息
 let lastLoggedMessage = ''
@@ -750,6 +754,7 @@ const handlePrepareFailure = (message) => {
 
 // 处理开始模拟按钮点击
 const handleStartSimulation = () => {
+  if (props.embed) return
   // 构建传递给父组件的参数
   const params = {}
   
@@ -778,6 +783,7 @@ const selectProfile = (profile) => {
 
 // 自动开始准备模拟
 const startPrepareSimulation = async () => {
+  if (props.embed) return
   if (!props.simulationId) {
     addLog(t('log.errorMissingSimId'))
     emit('update-status', 'error')
@@ -850,6 +856,7 @@ const startProfilesPolling = () => {
 const stopProfilesPolling = () => {
   if (profilesTimer) {
     clearInterval(profilesTimer)
+    clearTimeout(profilesTimer)
     profilesTimer = null
   }
 }
@@ -927,6 +934,7 @@ const fetchProfilesRealtime = async () => {
       if (res.data.total_expected) {
         expectedTotal.value = res.data.total_expected
       }
+      profilesGenerating.value = res.data.is_generating === true
       
       // 提取实体类型
       const types = new Set()
@@ -1086,7 +1094,19 @@ watch(() => props.systemLogs?.length, () => {
   })
 })
 
+// Embed mode: only read the personas (GET profiles/realtime) until generation is over
+const watchProfilesReadOnly = async () => {
+  await fetchProfilesRealtime()
+  if (profilesGenerating.value) {
+    profilesTimer = setTimeout(watchProfilesReadOnly, 5000)
+  }
+}
+
 onMounted(() => {
+  if (props.embed) {
+    if (props.simulationId) watchProfilesReadOnly()
+    return
+  }
   // 自动开始准备流程
   if (props.simulationId) {
     addLog(t('log.step2Init'))

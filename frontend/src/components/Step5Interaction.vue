@@ -3,7 +3,7 @@
     <!-- Main Split Layout -->
     <div class="main-split-layout">
       <!-- LEFT PANEL: Report Style -->
-      <div class="left-panel report-style" ref="leftPanel">
+      <div v-if="!embed" class="left-panel report-style" ref="leftPanel">
         <div v-if="reportOutline" class="report-content-wrapper">
           <!-- Report Header -->
           <div class="report-header-block">
@@ -131,8 +131,9 @@
                 </div>
               </div>
             </div>
-            <div class="tab-divider"></div>
+            <div v-if="!embed" class="tab-divider"></div>
             <button
+              v-if="!embed"
               class="tab-pill survey-pill"
               :class="{ active: activeTab === 'survey' }"
               @click="selectSurveyTab"
@@ -150,7 +151,7 @@
         <div v-if="activeTab === 'chat'" class="chat-container">
 
           <!-- Report Agent Tools Card -->
-          <div v-if="chatTarget === 'report_agent'" class="report-agent-tools-card">
+          <div v-if="chatTarget === 'report_agent' && !embed" class="report-agent-tools-card">
             <div class="tools-card-header">
               <div class="tools-card-avatar">R</div>
               <div class="tools-card-info">
@@ -295,6 +296,7 @@
               :placeholder="$t('step5.chatInputPlaceholder')"
               @keydown.enter.exact.prevent="sendMessage"
               :disabled="isSending || (!selectedAgent && chatTarget === 'agent')"
+              :maxlength="embed ? MAX_CHAT_CHARS : undefined"
               rows="1"
               ref="chatInputRef"
             ></textarea>
@@ -414,13 +416,17 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chatWithReport, getReport, getAgentLog } from '../api/report'
-import { interviewAgents, getSimulationProfilesRealtime } from '../api/simulation'
+import { interviewAgents, interviewAgent, getSimulationProfilesRealtime } from '../api/simulation'
+import { MAX_CHAT_CHARS, MAX_CHAT_HISTORY } from '../embed'
 
 const { t } = useI18n()
 
 const props = defineProps({
   reportId: String,
-  simulationId: String
+  simulationId: String,
+  // Embed mode: Talk tab only (one agent or the report agent); no report pane, no survey,
+  // input capped at 500 characters, chat history sent capped at the last 10 entries
+  embed: Boolean
 })
 
 const emit = defineEmits(['add-log', 'update-status'])
@@ -645,7 +651,7 @@ const renderMarkdown = (content) => {
 const sendMessage = async () => {
   if (!chatInput.value.trim() || isSending.value) return
   
-  const message = chatInput.value.trim()
+  const message = props.embed ? chatInput.value.trim().slice(0, MAX_CHAT_CHARS) : chatInput.value.trim()
   chatInput.value = ''
   
   // Add user message
@@ -685,7 +691,7 @@ const sendToReportAgent = async (message) => {
   // Build chat history for API
   const historyForApi = chatHistory.value
     .slice(0, -1)
-    .slice(-10) // Keep last 10 messages
+    .slice(props.embed ? -MAX_CHAT_HISTORY : -10) // Keep last 10 messages
     .map(msg => ({
       role: msg.role,
       content: msg.content
@@ -716,6 +722,31 @@ const sendToAgent = async (message) => {
   
   addLog(t('log.sendToAgent', { name: selectedAgent.value.username, message: message.substring(0, 50) }))
   
+  if (props.embed) {
+    // Embed: one agent, one question (single interview, prompt <= 500 characters, no history prefix)
+    const res = await interviewAgent({
+      simulation_id: props.simulationId,
+      agent_id: selectedAgentIndex.value,
+      prompt: message
+    })
+    if (!(res.success && res.data)) {
+      throw new Error(res.error || t('step5.requestFailed'))
+    }
+    const result = res.data.result || res.data
+    const platforms = result.platforms || {}
+    const answer = result.response || result.answer ||
+      (platforms.reddit || platforms.twitter || Object.values(platforms)[0] || {}).response
+    if (!answer) {
+      throw new Error(t('step5.noResponse'))
+    }
+    chatHistory.value.push({
+      role: 'assistant',
+      content: answer,
+      timestamp: new Date().toISOString()
+    })
+    return
+  }
+
   // Build prompt with chat history
   let prompt = message
   if (chatHistory.value.length > 1) {
@@ -873,7 +904,7 @@ const submitSurvey = async () => {
 
 // Load Report Data
 const loadReportData = async () => {
-  if (!props.reportId) return
+  if (!props.reportId || props.embed) return
   
   try {
     addLog(t('log.loadReportData', { id: props.reportId }))

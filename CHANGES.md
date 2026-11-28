@@ -57,3 +57,29 @@ OpenAI-compatible LLM (`LLM_BASE_URL`), one call per episode.
 ### Added
 
 - `backend/tests/test_local_graph_build.py` - tests for all of the above (fake extractors, no network).
+
+## 2026-11-28 - package F3: embed mode of the front end
+
+Goal: a host page can show one run (Graph, People, Feed, Report, Talk) in an iframe, read-only,
+with a restrained theme. Nothing in `backend/` changed.
+
+### Added
+
+- `frontend/src/embed.js` - embed detection (`?embed=1` or the `/run` path), the in-memory token, and the allow-list of API calls (`checkEmbedRequest`).
+- `frontend/src/views/EmbedRun.vue` - route `/run`: five tabs (buttons with `aria-selected`), read-only polling of the run status.
+- `frontend/src/components/EmbedVerdict.vue` - verdict strip from `GET /api/consumer/verdict/<sim>` (nothing when there is none).
+- `frontend/src/api/consumer.js` - the verdict call.
+- `frontend/src/styles/embed.css` - the embed theme (graphite and paper white, system fonts, no gradients, glow or purple), active only under `html.embed`.
+- `frontend/src/api/simulation.js`: `interviewAgent` (single interview). `frontend/src/api/report.js`: `getReportSections`, `getReportBySimulation`.
+- English strings in `locales/en.json` under the new key `embed`.
+
+### Modified
+
+- `frontend/vite.config.js` - `base: '/consumers/'`; the dev proxy target comes from `VITE_DEV_PROXY_TARGET` (no host or port in the file); the dev server no longer opens a browser.
+- `frontend/src/api/index.js` - relative base `/consumers/api` (`VITE_API_BASE_URL` overrides), header `X-Consumer-Token` from the in-memory token, `Accept-Language: en` in embed mode, embed requests checked against the allow-list. Request paths in `frontend/src/api/*.js` lost their `/api` prefix.
+- `frontend/src/router/index.js` - history base `/consumers/`, route `/run`, other views loaded lazily, in embed mode every route redirects to `/run`.
+- `frontend/src/i18n/index.js` - embed mode forces the English locale and does not read the stored one.
+- `frontend/src/main.js`, `frontend/index.html` - embed class and page title; the Google Fonts link was removed (no outside request).
+- `frontend/src/components/GraphPanel.vue`, `Step2EnvSetup.vue`, `Step3Simulation.vue`, `Step4Report.vue`, `Step5Interaction.vue` - new prop `embed` (default off, so the original pages behave as before): read-only variants (persona list only; feed that only polls; report read from the report sections; Talk without the report pane, survey and tool cards; graph with a muted node palette and no header tools).
+- `README.md` - embed mode in the fork section.
+

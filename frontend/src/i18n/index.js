@@ -1,4 +1,5 @@
 import { createI18n } from 'vue-i18n'
+import { isEmbed } from '../embed'
 import languages from '../../../locales/languages.json'
 
 const localeFiles = import.meta.glob('../../../locales/!(languages).json', { eager: true })
@@ -14,12 +15,13 @@ for (const path in localeFiles) {
   }
 }
 
-const savedLocale = localStorage.getItem('locale') || 'zh'
+// Embed mode is always English and never reads or writes the stored locale.
+const savedLocale = isEmbed ? 'en' : (localStorage.getItem('locale') || 'zh')
 
 const i18n = createI18n({
   legacy: false,
   locale: savedLocale,
-  fallbackLocale: 'zh',
+  fallbackLocale: isEmbed ? 'en' : 'zh',
   messages
 })
 
