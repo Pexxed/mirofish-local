@@ -1,15 +1,14 @@
-"""Shared Zep Cloud client, request limits, and retry policy."""
+"""Graph client accessor, request limits and retry policy (local graph store in the mirofish-local fork)."""
 
 from __future__ import annotations
 
 import os
 import time
-from functools import lru_cache
 from typing import Any, Callable, TypeVar
 
 import httpx
-from zep_cloud.client import Zep
-from zep_cloud.core.api_error import ApiError as ZepApiError
+from ..local_graph.client import LocalZep, get_local_zep, reset_local_zep
+from ..local_graph.compat import ApiError as ZepApiError
 
 from ..config import Config
 from .logger import get_logger
@@ -53,40 +52,20 @@ def normalize_zep_search_limit(limit: Any) -> int:
     return min(normalized, MAX_ZEP_SEARCH_RESULTS)
 
 
-@lru_cache(maxsize=4)
-def _cached_zep_client(api_key: str, timeout: float) -> Zep:
-    return Zep(
-        api_key=api_key,
-        base_url=ZEP_CLOUD_BASE_URL,
-        timeout=timeout,
-    )
+def get_zep_client(api_key: str | None = None, timeout: float | None = None) -> LocalZep:
+    """Return the process-wide local graph client (mirofish-local fork).
 
+    The arguments are accepted for call-site compatibility and ignored: the
+    graph lives in a local SQLite file and no key or network is involved.
+    """
 
-def get_zep_client(api_key: str | None = None, timeout: float | None = None) -> Zep:
-    """Return a process-shared, explicitly configured Zep Cloud client."""
-
-    # zep-cloud gives ZEP_API_URL precedence even when base_url is explicit.
-    # Reject it so this Cloud-only integration cannot silently target a
-    # self-hosted or compatibility endpoint.
-    if os.environ.get("ZEP_API_URL"):
-        raise ValueError("ZEP_API_URL is unsupported; unset it to use Zep Cloud")
-
-    normalized_key = (api_key or Config.ZEP_API_KEY or "").strip()
-    if not normalized_key:
-        raise ValueError("ZEP_API_KEY 未配置")
-
-    request_timeout = float(
-        timeout if timeout is not None else ZEP_HTTP_REQUEST_TIMEOUT_SECONDS
-    )
-    if request_timeout <= 0:
-        raise ValueError("Zep request timeout must be greater than 0")
-    return _cached_zep_client(normalized_key, request_timeout)
+    return get_local_zep()
 
 
 def clear_zep_client_cache() -> None:
-    """Clear cached clients. Intended for tests and controlled reconfiguration."""
+    """Drop the cached client. Intended for tests and controlled reconfiguration."""
 
-    _cached_zep_client.cache_clear()
+    reset_local_zep()
 
 
 def is_retryable_zep_error(error: BaseException) -> bool:

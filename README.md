@@ -1,3 +1,10 @@
+> **This is `mirofish-local`, a modified fork of [666ghj/MiroFish](https://github.com/666ghj/MiroFish).**
+> It replaces Zep Cloud with a graph kept in a local SQLite file, so it runs with no Zep account and
+> no data leaves the machine apart from the calls to the LLM endpoint you configure. It is not the
+> original project and is not endorsed by its authors. Licence: AGPL-3.0, unchanged (see `LICENSE`).
+> Every modification is listed with its date in [`CHANGES.md`](./CHANGES.md); see
+> ["What this fork changes"](#what-this-fork-changes) below.
+
 <div align="center">
 
 <img src="./static/image/MiroFish_logo_compressed.jpeg" alt="MiroFish Logo" width="75%"/>
@@ -201,3 +208,20 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
    <img alt="666ghj/MiroFish Star History Chart" src="static/image/star-history-light.svg" />
  </picture>
 </a>
+
+## What this fork changes
+
+- **No Zep Cloud.** `backend/app/local_graph/` stores graphs, episodes, nodes and edges in
+  `backend/uploads/local_graph.sqlite3` and offers the same calls the back end used from the Zep
+  SDK. Entities and relations are extracted by the LLM you configure (`LLM_BASE_URL`,
+  `LLM_API_KEY`, `LLM_MODEL_NAME`), one call per text chunk. `ZEP_API_KEY` is not needed and the
+  `zep-cloud` package is no longer a dependency.
+- **Binds to 127.0.0.1 by default** (`FLASK_HOST`), not to every interface. The Docker files of the
+  original still assume the old behaviour; set `FLASK_HOST=0.0.0.0` inside a container.
+- **What the local graph does not do** that Zep does: no temporal invalidation of facts, no
+  reranking (search is bm25 over SQLite FTS5 with a substring fallback), entities are merged by
+  exact name only, and entity summaries are the extraction model's own sentences.
+- The Zep-specific validation script and tests of the original are kept in the tree but do not run.
+
+The source of this modified version is this repository. If you run it as a network service for
+others, AGPL-3.0 section 13 asks you to offer them its source.

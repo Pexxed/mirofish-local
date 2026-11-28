@@ -48,6 +48,10 @@ def create_app(config_class=Config):
     if should_log_startup:
         logger.info("已注册模拟进程清理函数")
     
+    # mirofish-local fork: finish graph episodes left unprocessed by a dead process
+    from .local_graph import resume_pending
+    resume_pending()
+
     # 请求日志中间件
     @app.before_request
     def log_request():

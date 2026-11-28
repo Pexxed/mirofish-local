@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from zep_cloud.client import Zep
+from ..local_graph.client import LocalZep as Zep
 
 from .logger import get_logger
 from .zep import call_zep_read_with_retry

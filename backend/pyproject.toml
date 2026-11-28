@@ -16,8 +16,7 @@ dependencies = [
     # LLM 相关
     "openai>=1.0.0",
     
-    # Zep Cloud
-    "zep-cloud==3.25.0",
+    # (Zep Cloud removed by the mirofish-local fork: graph store is local SQLite)
     "httpx>=0.27.0",
     
     # OASIS 社交媒体模拟
