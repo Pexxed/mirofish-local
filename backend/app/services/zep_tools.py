@@ -17,7 +17,7 @@ from ..local_graph.compat import NotFoundError
 from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.llm_client import LLMClient
-from ..utils.locale import get_locale, t
+from ..utils.locale import get_locale, localized, t
 from ..utils.zep_paging import fetch_all_nodes, fetch_all_edges
 from ..utils.zep import (
     call_zep_read_with_retry,
@@ -1347,7 +1347,8 @@ class ZepToolsService:
         combined_prompt = "\n".join([f"{i+1}. {q}" for i, q in enumerate(result.interview_questions)])
         
         # 添加优化前缀，约束Agent回复格式
-        INTERVIEW_PROMPT_PREFIX = (
+        INTERVIEW_PROMPT_PREFIX = localized(
+            (
             "你正在接受一次采访。请结合你的人设、所有的过往记忆与行动，"
             "以纯文本方式直接回答以下问题。\n"
             "回复要求：\n"
@@ -1357,6 +1358,19 @@ class ZepToolsService:
             "4. 按问题编号逐一回答，每个回答以「问题X：」开头（X为问题编号）\n"
             "5. 每个问题的回答之间用空行分隔\n"
             "6. 回答要有实质内容，每个问题至少回答2-3句话\n\n"
+            ),
+            # mirofish-local fork: English instruction for English runs
+            (
+            "You are being interviewed. Using your persona and all your past memories and actions, "
+            "answer the following questions directly in plain text.\n"
+            "Rules:\n"
+            "1. Answer in natural language and do not call any tool\n"
+            "2. Do not return JSON or a tool call\n"
+            "3. Do not use Markdown headings (#, ##, ###)\n"
+            "4. Answer the questions one by one; start each answer with \"Question X:\" (X is the number)\n"
+            "5. Separate the answers with a blank line\n"
+            "6. Give real content: at least two or three sentences per question\n\n"
+            ),
         )
         optimized_prompt = f"{INTERVIEW_PROMPT_PREFIX}{combined_prompt}"
         
@@ -1425,7 +1439,7 @@ class ZepToolsService:
                 clean_text = re.sub(r'#{1,6}\s+', '', combined_responses)
                 clean_text = re.sub(r'\{[^}]*tool_name[^}]*\}', '', clean_text)
                 clean_text = re.sub(r'[*_`|>~\-]{2,}', '', clean_text)
-                clean_text = re.sub(r'问题\d+[：:]\s*', '', clean_text)
+                clean_text = re.sub(r'(?:问题|Question\s*)\d+[：:]\s*', '', clean_text)
                 clean_text = re.sub(r'【[^】]+】', '', clean_text)
 
                 # 策略1（主）: 提取完整的有实质内容的句子

@@ -26,7 +26,7 @@ from .zep_entity_reader import EntityNode, ZepEntityReader
 
 logger = get_logger('mirofish.simulation_config')
 
-# 中国作息时间配置（北京时间）
+# 默认作息时间配置 (plain day/evening rhythm in the audience's local hours; no country assumed)
 CHINA_TIMEZONE_CONFIG = {
     # 深夜时段（几乎无人活动）
     "dead_hours": [0, 1, 2, 3, 4, 5],
@@ -47,6 +47,29 @@ CHINA_TIMEZONE_CONFIG = {
         "night": 0.5       # 深夜下降
     }
 }
+
+
+# A run of at most a simulated day gets the flat schedule (longer runs keep the daily rhythm)
+FLAT_SCHEDULE_MAX_ROUNDS = 24
+
+
+def apply_flat_schedule(time_config, agent_configs, min_active_agents: int) -> None:
+    """Make every simulated hour count (mirofish-local fork).
+
+    No peak or off-peak hours and all multipliers 1, every agent active in all 24 hours, and
+    ``min_active_agents`` agents acting per round (the scripts never pick more than there are).
+    """
+    time_config.peak_hours = []
+    time_config.off_peak_hours = []
+    time_config.morning_hours = []
+    time_config.work_hours = []
+    time_config.peak_activity_multiplier = 1.0
+    time_config.off_peak_activity_multiplier = 1.0
+    time_config.morning_activity_multiplier = 1.0
+    time_config.work_activity_multiplier = 1.0
+    time_config.min_active_agents = max(0, int(min_active_agents))
+    for agent in agent_configs:
+        agent.active_hours = list(range(24))
 
 
 @dataclass
@@ -83,7 +106,7 @@ class AgentActivityConfig:
 
 @dataclass  
 class TimeSimulationConfig:
-    """时间模拟配置（基于中国人作息习惯）"""
+    """时间模拟配置（默认：普通的白天/晚间作息，按目标用户的当地时间）"""
     # 模拟总时长（模拟小时数）
     total_simulation_hours: int = 72  # 默认模拟72小时（3天）
     
@@ -94,7 +117,7 @@ class TimeSimulationConfig:
     agents_per_hour_min: int = 5
     agents_per_hour_max: int = 20
     
-    # 高峰时段（晚间19-22点，中国人最活跃的时间）
+    # 高峰时段（晚间19-22点）
     peak_hours: List[int] = field(default_factory=lambda: [19, 20, 21, 22])
     peak_activity_multiplier: float = 1.5
     
@@ -109,6 +132,9 @@ class TimeSimulationConfig:
     # 工作时段
     work_hours: List[int] = field(default_factory=lambda: [9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
     work_activity_multiplier: float = 0.7
+
+    # mirofish-local fork: at least this many agents act every round (0 = upstream selection only)
+    min_active_agents: int = 0
 
 
 @dataclass
@@ -327,6 +353,11 @@ class SimulationConfigGenerator:
             all_agent_configs.extend(batch_configs)
         
         reasoning_parts.append(t('progress.agentConfigResult', count=len(all_agent_configs)))
+
+        # mirofish-local fork: small runs get a flat schedule (see apply_flat_schedule)
+        if Config.FLAT_SCHEDULE and Config.ROUNDS <= FLAT_SCHEDULE_MAX_ROUNDS:
+            apply_flat_schedule(time_config, all_agent_configs, Config.MIN_ACTIVE_AGENTS)
+            reasoning_parts.append("Flat schedule: every hour active, every agent active all day")
         
         # ========== 为初始帖子分配发布者 Agent ==========
         logger.info("为初始帖子分配合适的发布者 Agent...")
@@ -589,6 +620,11 @@ class SimulationConfigGenerator:
 
         system_prompt = "你是社交媒体模拟专家。返回纯JSON格式，时间配置需符合模拟场景中目标用户群体的作息习惯。"
         system_prompt = f"{system_prompt}\n\n{get_language_instruction()}"
+        # mirofish-local fork: the example above names UTC+8; hours are the audience's local hours
+        system_prompt += (
+            "\nAll hours are the local hours of the target audience. The UTC+8 mention in the "
+            "task is only an example of a daily rhythm: do not assume any particular country or time zone."
+        )
 
         try:
             return self._call_llm_with_retry(prompt, system_prompt)
@@ -597,7 +633,7 @@ class SimulationConfigGenerator:
             return self._get_default_time_config(num_entities)
     
     def _get_default_time_config(self, num_entities: int) -> Dict[str, Any]:
-        """获取默认时间配置（中国人作息）"""
+        """获取默认时间配置（普通的白天/晚间作息）"""
         return {
             "total_simulation_hours": 72,
             "minutes_per_round": 60,  # 每轮1小时，加快时间流速
@@ -607,7 +643,7 @@ class SimulationConfigGenerator:
             "off_peak_hours": [0, 1, 2, 3, 4, 5],
             "morning_hours": [6, 7, 8],
             "work_hours": [9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
-            "reasoning": "使用默认中国人作息配置（每轮1小时）"
+            "reasoning": "Default day and evening rhythm in the audience's local hours (one round per hour)"
         }
     
     def _parse_time_config(self, result: Dict[str, Any], num_entities: int) -> TimeSimulationConfig:
@@ -869,6 +905,11 @@ class SimulationConfigGenerator:
 }}"""
 
         system_prompt = "你是社交媒体行为分析专家。返回纯JSON，配置需符合模拟场景中目标用户群体的作息习惯。"
+        # mirofish-local fork: hours are the audience's local hours, no country assumed (see _generate_time_config)
+        system_prompt += (
+            "\nActive hours are local hours of the target audience; the UTC+8 mentions in the task "
+            "are examples only. Do not assume any particular country or time zone."
+        )
         system_prompt = f"{system_prompt}\n\n{get_language_instruction()}\nIMPORTANT: The 'stance' field value MUST be one of the English strings: 'supportive', 'opposing', 'neutral', 'observer'. All JSON field names and numeric values must remain unchanged. Only natural language text fields should use the specified language."
 
         try:
@@ -908,7 +949,7 @@ class SimulationConfigGenerator:
         return configs
     
     def _generate_agent_config_by_rule(self, entity: EntityNode) -> Dict[str, Any]:
-        """基于规则生成单个Agent配置（中国人作息）"""
+        """基于规则生成单个Agent配置（普通的白天/晚间作息）"""
         entity_type = (entity.get_entity_type() or "Unknown").lower()
         
         if entity_type in ["university", "governmentagency", "ngo"]:

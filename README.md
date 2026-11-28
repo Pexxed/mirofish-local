@@ -216,8 +216,9 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
   SDK. Entities and relations are extracted by the LLM you configure (`LLM_BASE_URL`,
   `LLM_API_KEY`, `LLM_MODEL_NAME`), one call per text chunk. `ZEP_API_KEY` is not needed and the
   `zep-cloud` package is no longer a dependency.
-- **Binds to 127.0.0.1 by default** (`FLASK_HOST`), not to every interface. The Docker files of the
-  original still assume the old behaviour (they are unchanged); set `FLASK_HOST=0.0.0.0` inside a container.
+- **Binds to 127.0.0.1 by default** (`FLASK_HOST`), not to every interface; the default port is now 5841
+  (`FLASK_PORT`). The Docker files and the front end's dev proxy of the original still assume the old
+  behaviour (they are unchanged); set `FLASK_HOST=0.0.0.0` and `FLASK_PORT=5001` inside a container.
 - **Graph build settings** (environment): `MIROFISH_CHUNK_SIZE` (characters per text chunk, default
   1800; upstream used 500) and `MIROFISH_MAX_FAILED_CHUNKS` (share of chunks whose extraction may
   fail while the build still completes, default 0.25; the task message says how many failed).
@@ -242,6 +243,56 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
   gradients, glow or purple. A small "Verdict" strip shows `GET /api/consumer/verdict/<sim>` when
   the service has one. Normal (non-embed) pages are unchanged apart from the base path; the web-font
   link of the original was removed so the page makes no outside request.
+
+- **Run settings** (environment; invalid values fall back to the default; `GET /api/meta` reports the
+  effective values). Defaults are small, for a quick run:
+
+  | Variable | Default | Effect |
+  |---|---|---|
+  | `MIROFISH_ROUNDS` | 3 | Upper limit of simulation rounds. `max_rounds` in `/api/simulation/start` can only lower it; without it the limit applies. |
+  | `MIROFISH_MAX_PERSONAS` | 8 | `prepare` keeps the first N entities (graph order); the verdict asks at most N personas. |
+  | `MIROFISH_PLATFORMS` | `reddit` | `reddit`, `twitter` or both (comma separated). Used by the verdict and reported to clients; one platform halves the model calls. |
+  | `MIROFISH_REPORT_SECTIONS` | 2 | Report outline has at most this many sections (upstream: 2 to 5). |
+  | `MIROFISH_REPORT_TOOL_CALLS` | 3 | Tool calls per report section. Upstream also wants at least 3 calls before it accepts a section; the minimum is lowered to this setting when it is smaller. |
+  | `MIROFISH_LANGUAGE` | `en` | Language used when a request has no known `Accept-Language`, and in background threads (upstream: `zh`). Only `en` and `zh` have message files. |
+  | `MIROFISH_CHUNK_SIZE`, `MIROFISH_MAX_FAILED_CHUNKS` | 1800, 0.25 | See above. |
+  | `MIROFISH_FLAT_SCHEDULE`, `MIROFISH_MIN_ACTIVE_AGENTS` | on, 5 | For runs of at most 24 rounds every simulated hour is active, every agent is active all day and at least N agents act per round (otherwise the generated daily rhythm can leave the first hours empty and no model is called). |
+  | `MIROFISH_MAX_ORGANISATIONS` | 2 | When `MIROFISH_MAX_PERSONAS` cuts, individuals come first; at most this many organisations (newspaper, retailer, institute ...) fill the rest. |
+  | `MIROFISH_REPORT_FEED`, `MIROFISH_REPORT_INTERVIEWS` | on, off | The report agent gets the posts and comments of the simulation as a tool (no model call); its interview tool costs many model calls and is off. With the defaults a report needs at most 15 model calls. |
+  | `FLASK_HOST`, `FLASK_PORT` | `127.0.0.1`, 5841 | Address of the service (upstream port: 5001). Debug is off unless `FLASK_DEBUG=true`. |
+  | `MIROFISH_STATIC_DIR` | `frontend/dist` | Built front end; a relative value is resolved against the repository root. |
+
+  The default activity hours when the model gives none are a plain day and evening rhythm (quiet 0 to 5,
+  morning 6 to 8, day 9 to 18, evening peak 19 to 22), read as the audience's local hours; the two time
+  prompts say that the UTC+8 example in them is only an example.
+- **`GET /api/meta`** answers `{service: "mirofish-local", api: 1, version, commit, capabilities, settings}`
+  (`version` from `backend/pyproject.toml`, `commit` the short git hash or `unknown`; capabilities
+  `local_graph`, `verdict`, `run_settings`, plus `embed` when the built front end exists).
+- **Verdict.** `POST /api/consumer/verdict {simulation_id}` returns `{verdict}` when `verdict.json` is
+  already stored in the simulation's folder, otherwise starts a background task and returns `{task_id}`
+  (poll `GET /api/graph/task/<task_id>`; `result` is the verdict). `GET /api/consumer/verdict/<simulation_id>`
+  returns the stored verdict or 404. Every persona gets one fixed English question and must answer with a
+  JSON object with the keys `intent` (0 to 10), `feeling` (-2 to 2), `reason`, `topics`. If the simulation
+  process is still waiting for commands (the run status turns `completed` as soon as every enabled platform has finished its rounds, the process stays up until `close-env`; start with `platform: "parallel"`) the question goes out as one batch interview (first of
+  `MIROFISH_PLATFORMS`); otherwise, or if the interview fails, each persona gets one model call built from
+  its stored profile and up to 3,000 characters of the project's text, both marked as data. Replies are
+  parsed tolerantly and checked (out-of-range numbers become `null`; an answer with both numbers `null`
+  does not count in `answered`). `actions` are counted from the simulation's action log: posts =
+  create_post + quote_post, comments = create_comment, likes = like_post + like_comment, dislikes =
+  dislike_post + dislike_comment, reposts = repost, total = all logged actions except do_nothing (failed
+  actions are not counted).
+- **Front end under `/consumers/`.** Flask serves the built front end from `MIROFISH_STATIC_DIR` under
+  `/consumers/` (assets under `/consumers/assets/`; other paths fall back to `index.html`), and `GET /`
+  redirects there. Without a build `/consumers/` answers 404 with a short message and the API keeps
+  working. Every `/api/*` route also answers under `/consumers/api/*`. CORS allows only
+  `http://127.0.0.1:<port>` and `http://localhost:<port>`.
+- **Offline token counter.** The simulation scripts give camel a character-based token counter
+  (`backend/scripts/offline_token_counter.py`, characters / 4) instead of letting camel download a
+  tiktoken encoding on first use. Set `MIROFISH_TIKTOKEN=1` to get upstream's behaviour back. The
+  simulation process also runs with `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1` and telemetry
+  switched off (`DO_NOT_TRACK=1`, no `AGENTOPS_API_KEY`); `MIROFISH_ALLOW_DOWNLOADS=1` removes that.
+  Note that OASIS's default Twitter recommender needs the `Twitter/twhin-bert-base` model, which is only
+  available offline when it is already in the local Hugging Face cache; the Reddit platform needs no model download.
 
 The source of this modified version is this repository. If you run it as a network service for
 others, AGPL-3.0 section 13 asks you to offer them its source.

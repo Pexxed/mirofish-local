@@ -130,6 +130,10 @@ except ImportError as e:
     print("请先安装: pip install oasis-ai camel-ai")
     sys.exit(1)
 
+# mirofish-local fork: token counter that needs no download (this folder is on sys.path: the script is run in place)
+from offline_token_counter import token_counter_kwargs  # noqa: E402
+from active_agents import select_active_agent_ids  # noqa: E402
+
 
 # IPC相关常量
 IPC_COMMANDS_DIR = "ipc_commands"
@@ -457,6 +461,8 @@ class TwitterSimulationRunner:
         return ModelFactory.create(
             model_platform=ModelPlatformType.OPENAI,
             model_type=llm_model,
+            # mirofish-local fork: no tiktoken download (see offline_token_counter.py; MIROFISH_TIKTOKEN=1 opts out)
+            **token_counter_kwargs(),
         )
     
     def _get_active_agents_for_round(
@@ -480,42 +486,8 @@ class TwitterSimulationRunner:
         agent_configs = self.config.get("agent_configs", [])
         
         # 基础激活数量
-        base_min = time_config.get("agents_per_hour_min", 5)
-        base_max = time_config.get("agents_per_hour_max", 20)
-        
-        # 根据时段调整
-        peak_hours = time_config.get("peak_hours", [9, 10, 11, 14, 15, 20, 21, 22])
-        off_peak_hours = time_config.get("off_peak_hours", [0, 1, 2, 3, 4, 5])
-        
-        if current_hour in peak_hours:
-            multiplier = time_config.get("peak_activity_multiplier", 1.5)
-        elif current_hour in off_peak_hours:
-            multiplier = time_config.get("off_peak_activity_multiplier", 0.3)
-        else:
-            multiplier = 1.0
-        
-        target_count = int(random.uniform(base_min, base_max) * multiplier)
-        
-        # 根据每个Agent的配置计算激活概率
-        candidates = []
-        for cfg in agent_configs:
-            agent_id = cfg.get("agent_id", 0)
-            active_hours = cfg.get("active_hours", list(range(8, 23)))
-            activity_level = cfg.get("activity_level", 0.5)
-            
-            # 检查是否在活跃时间
-            if current_hour not in active_hours:
-                continue
-            
-            # 根据活跃度计算概率
-            if random.random() < activity_level:
-                candidates.append(agent_id)
-        
-        # 随机选择
-        selected_ids = random.sample(
-            candidates, 
-            min(target_count, len(candidates))
-        ) if candidates else []
+        # mirofish-local fork: selection shared in active_agents.py (adds min_active_agents)
+        selected_ids = select_active_agent_ids(time_config, agent_configs, current_hour)
         
         # 转换为Agent对象
         active_agents = []

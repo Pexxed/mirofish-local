@@ -39,8 +39,9 @@ def create_app(config_class=Config):
         logger.info("MiroFish Backend 启动中...")
         logger.info("=" * 50)
     
-    # 启用CORS
-    CORS(app, resources={r"/api/*": {"origins": "*"}})
+    # mirofish-local fork: CORS only for the service's own origin(s), not "*"
+    port = app.config.get('PORT', Config.PORT)
+    CORS(app, resources={r"/api/*": {"origins": [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]}})
     
     # 注册模拟进程清理函数（确保服务器关闭时终止所有模拟进程）
     from .services.simulation_runner import SimulationRunner
@@ -67,10 +68,21 @@ def create_app(config_class=Config):
         return response
     
     # 注册蓝图
-    from .api import graph_bp, simulation_bp, report_bp
+    from .api import graph_bp, simulation_bp, report_bp, consumer_bp, meta_bp
     app.register_blueprint(graph_bp, url_prefix='/api/graph')
     app.register_blueprint(simulation_bp, url_prefix='/api/simulation')
     app.register_blueprint(report_bp, url_prefix='/api/report')
+    app.register_blueprint(consumer_bp, url_prefix='/api/consumer')
+    app.register_blueprint(meta_bp, url_prefix='/api')
+
+    # mirofish-local fork: version and commit for GET /api/meta (the commit is read once, at start-up)
+    from .api.consumer import read_commit, read_version
+    app.config['MIROFISH_VERSION'] = read_version()
+    app.config['MIROFISH_COMMIT'] = read_commit()
+
+    # mirofish-local fork: built front end under /consumers/, GET / redirects there, /consumers/api/* alias
+    from .serving import register_front_end
+    register_front_end(app)
     
     # 健康检查
     @app.route('/health')
