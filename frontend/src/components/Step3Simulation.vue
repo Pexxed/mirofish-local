@@ -90,7 +90,7 @@
         </div>
       </div>
 
-      <div class="action-controls">
+      <div v-if="!embed" class="action-controls">
         <button 
           class="action-btn primary"
           :disabled="phase !== 2 || isGeneratingReport"
@@ -270,7 +270,7 @@
     </div>
 
     <!-- Bottom Info / Logs -->
-    <div class="system-logs">
+    <div v-if="!embed" class="system-logs">
       <div class="log-header">
         <span class="log-title">SIMULATION MONITOR</span>
         <span class="log-id">{{ simulationId || 'NO_SIMULATION' }}</span>
@@ -308,7 +308,9 @@ const props = defineProps({
   },
   projectData: Object,
   graphData: Object,
-  systemLogs: Array
+  systemLogs: Array,
+  // Embed mode: read-only feed; never starts, stops or generates anything
+  embed: Boolean
 })
 
 const emit = defineEmits(['go-back', 'next-step', 'add-log', 'update-status'])
@@ -381,6 +383,7 @@ const resetAllState = () => {
 
 // 启动模拟
 const doStartSimulation = async () => {
+  if (props.embed) return
   if (!props.simulationId) {
     addLog(t('log.errorMissingSimId'))
     return
@@ -439,6 +442,7 @@ const doStartSimulation = async () => {
 
 // 停止模拟
 const handleStopSimulation = async () => {
+  if (props.embed) return
   if (!props.simulationId) return
   
   isStopping.value = true
@@ -521,11 +525,13 @@ const fetchRunStatus = async () => {
         addLog(t('log.simFailed') + (data.error ? `: ${data.error}` : ''))
         phase.value = 2
         stopPolling()
+        if (props.embed) fetchRunStatusDetail()
         emit('update-status', 'error')
       } else if (isCompleted) {
         addLog(t('log.simCompleted'))
         phase.value = 2
         stopPolling()
+        if (props.embed) fetchRunStatusDetail()
         emit('update-status', 'completed')
       }
     }
@@ -643,6 +649,7 @@ const formatActionTime = (timestamp) => {
 }
 
 const handleNextStep = async () => {
+  if (props.embed) return
   if (!props.simulationId) {
     addLog(t('log.errorMissingSimId'))
     return
@@ -688,8 +695,21 @@ watch(() => props.systemLogs?.length, () => {
   })
 })
 
+// Embed mode: poll the run read-only (GET run-status and run-status/detail), never start it
+const watchRunReadOnly = () => {
+  phase.value = 1
+  fetchRunStatus()
+  fetchRunStatusDetail()
+  startStatusPolling()
+  startDetailPolling()
+}
+
 onMounted(() => {
   addLog(t('log.step3Init'))
+  if (props.embed) {
+    if (props.simulationId) watchRunReadOnly()
+    return
+  }
   if (props.simulationId) {
     doStartSimulation()
   }

@@ -72,12 +72,12 @@
             <div class="waiting-ring"></div>
             <div class="waiting-ring"></div>
           </div>
-          <span class="waiting-text">Waiting for Report Agent...</span>
+          <span class="waiting-text">{{ embed ? (reportFailed ? $t('embed.reportFailed') : $t('embed.waitingReport')) : 'Waiting for Report Agent...' }}</span>
         </div>
       </div>
 
       <!-- RIGHT PANEL: Workflow Timeline -->
-      <div class="right-panel" ref="rightPanel">
+      <div v-if="!embed" class="right-panel" ref="rightPanel">
         <div class="panel-header" :class="`panel-header--${activeStep.status}`" v-if="!isComplete">
           <span class="header-dot" v-if="activeStep.status === 'active'"></span>
           <span class="header-index mono">{{ activeStep.noLabel }}</span>
@@ -393,7 +393,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, h, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { getAgentLog, getConsoleLog } from '../api/report'
+import { getAgentLog, getConsoleLog, getReport, getReportSections } from '../api/report'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -401,14 +401,16 @@ const { t } = useI18n()
 const props = defineProps({
   reportId: String,
   simulationId: String,
-  systemLogs: Array
+  systemLogs: Array,
+  // Embed mode: read-only report (GET report and report sections); no workflow log, no links to other pages
+  embed: Boolean
 })
 
 const emit = defineEmits(['add-log', 'update-status'])
 
 // Navigation
 const goToInteraction = () => {
-  if (props.reportId) {
+  if (props.reportId && !props.embed) {
     router.push({ name: 'Interaction', params: { reportId: props.reportId } })
   }
 }
@@ -2154,7 +2156,58 @@ const fetchConsoleLog = async () => {
   }
 }
 
+// Embed mode: read the report and its sections (GET only) until it is complete or failed
+const reportFailed = ref(false)
+let embedTimer = null
+
+const fetchReportEmbed = async () => {
+  if (!props.reportId) return
+  try {
+    const [repRes, secRes] = await Promise.all([getReport(props.reportId), getReportSections(props.reportId)])
+    const sections = (secRes.success && secRes.data?.sections) || []
+    sections.forEach(sec => {
+      generatedSections.value[sec.section_index] = sec.content
+    })
+    const report = repRes.success ? repRes.data : null
+    const outline = report?.outline
+    const titleOf = (sec) => {
+      const m = /^##\s+(.+)$/m.exec(sec.content || '')
+      return m ? m[1].trim() : `Section ${sec.section_index}`
+    }
+    if (outline?.sections?.length) {
+      reportOutline.value = {
+        title: outline.title || '',
+        summary: outline.summary || '',
+        sections: outline.sections.map(sec => ({ title: sec.title }))
+      }
+    } else if (sections.length) {
+      reportOutline.value = {
+        title: outline?.title || '',
+        summary: outline?.summary || '',
+        sections: sections.map(titleOf).map(title => ({ title }))
+      }
+    }
+    if (report?.status === 'failed') {
+      reportFailed.value = true
+      stopPolling()
+    } else if (report?.status === 'completed' || secRes.data?.is_complete) {
+      isComplete.value = true
+      currentSectionIndex.value = null
+      emit('update-status', 'completed')
+      stopPolling()
+    }
+  } catch (err) {
+    console.warn('Failed to fetch report:', err)
+  }
+}
+
 const startPolling = () => {
+  if (props.embed) {
+    if (embedTimer) return
+    fetchReportEmbed()
+    embedTimer = setInterval(fetchReportEmbed, 4000)
+    return
+  }
   if (agentLogTimer || consoleLogTimer) return
   
   fetchAgentLog()
@@ -2165,6 +2218,10 @@ const startPolling = () => {
 }
 
 const stopPolling = () => {
+  if (embedTimer) {
+    clearInterval(embedTimer)
+    embedTimer = null
+  }
   if (agentLogTimer) {
     clearInterval(agentLogTimer)
     agentLogTimer = null

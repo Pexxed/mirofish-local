@@ -1,6 +1,6 @@
 <template>
   <div class="graph-panel">
-    <div class="panel-header">
+    <div v-if="!embed" class="panel-header">
       <span class="panel-title">{{ $t('graph.panelTitle') }}</span>
       <!-- 顶部工具栏 (Internal Top Right) -->
       <div class="header-tools">
@@ -31,7 +31,7 @@
         </div>
         
         <!-- 模拟结束后的提示 -->
-        <div v-if="showSimulationFinishedHint" class="graph-building-hint finished-hint">
+        <div v-if="showSimulationFinishedHint && !embed" class="graph-building-hint finished-hint">
           <div class="hint-icon-wrapper">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="hint-icon">
               <circle cx="12" cy="12" r="10"></circle>
@@ -243,7 +243,9 @@ const props = defineProps({
   graphData: Object,
   loading: Boolean,
   currentPhase: Number,
-  isSimulating: Boolean
+  isSimulating: Boolean,
+  // Embed mode: read-only, restrained colours (graphite and one muted accent), no header tools
+  embed: Boolean
 })
 
 const emit = defineEmits(['refresh', 'toggle-maximize'])
@@ -281,12 +283,20 @@ const toggleSelfLoop = (id) => {
   expandedSelfLoops.value = newSet
 }
 
+// Node colours: upstream palette, or a small fixed set of muted non-purple colours in embed mode
+const NODE_PALETTE_DEFAULT = ['#FF6B35', '#004E89', '#7B2D8E', '#1A936F', '#C5283D', '#E9724C', '#3498db', '#9b59b6', '#27ae60', '#f39c12']
+const NODE_PALETTE_EMBED = ['#3E6B73', '#8A8F98', '#B08A4E', '#5E7F5A', '#A15C4A', '#6B7C93', '#7A736B', '#4F5A66']
+const nodePalette = props.embed ? NODE_PALETTE_EMBED : NODE_PALETTE_DEFAULT
+const HIGHLIGHT = props.embed ? '#3E6B73' : '#3498db'
+const HIGHLIGHT_NODE = props.embed ? '#3E6B73' : '#E91E63'
+const FALLBACK_NODE = props.embed ? '#8A8F98' : '#999'
+
 // 计算实体类型用于图例
 const entityTypes = computed(() => {
   if (!props.graphData?.nodes) return []
   const typeMap = {}
   // 美观的颜色调色板
-  const colors = ['#FF6B35', '#004E89', '#7B2D8E', '#1A936F', '#C5283D', '#E9724C', '#3498db', '#9b59b6', '#27ae60', '#f39c12']
+  const colors = nodePalette
   
   props.graphData.nodes.forEach(node => {
     const type = node.labels?.find(l => l !== 'Entity') || 'Entity'
@@ -466,7 +476,7 @@ const renderGraph = () => {
   // Color scale
   const colorMap = {}
   entityTypes.value.forEach(t => colorMap[t.name] = t.color)
-  const getColor = (type) => colorMap[type] || '#999'
+  const getColor = (type) => colorMap[type] || FALLBACK_NODE
 
   // Simulation - 根据边数量动态调整节点间距
   const simulation = d3.forceSimulation(nodes)
@@ -582,7 +592,7 @@ const renderGraph = () => {
       linkLabelBg.attr('fill', 'rgba(255,255,255,0.95)')
       linkLabels.attr('fill', '#666')
       // 高亮当前选中的边
-      d3.select(event.target).attr('stroke', '#3498db').attr('stroke-width', 3)
+      d3.select(event.target).attr('stroke', HIGHLIGHT).attr('stroke-width', 3)
       
       selectedItem.value = {
         type: 'edge',
@@ -606,7 +616,7 @@ const renderGraph = () => {
       linkLabelBg.attr('fill', 'rgba(255,255,255,0.95)')
       linkLabels.attr('fill', '#666')
       // 高亮对应的边
-      link.filter(l => l === d).attr('stroke', '#3498db').attr('stroke-width', 3)
+      link.filter(l => l === d).attr('stroke', HIGHLIGHT).attr('stroke-width', 3)
       d3.select(event.target).attr('fill', 'rgba(52, 152, 219, 0.1)')
       
       selectedItem.value = {
@@ -634,8 +644,8 @@ const renderGraph = () => {
       linkLabelBg.attr('fill', 'rgba(255,255,255,0.95)')
       linkLabels.attr('fill', '#666')
       // 高亮对应的边
-      link.filter(l => l === d).attr('stroke', '#3498db').attr('stroke-width', 3)
-      d3.select(event.target).attr('fill', '#3498db')
+      link.filter(l => l === d).attr('stroke', HIGHLIGHT).attr('stroke-width', 3)
+      d3.select(event.target).attr('fill', HIGHLIGHT)
       
       selectedItem.value = {
         type: 'edge',
@@ -701,10 +711,10 @@ const renderGraph = () => {
       node.attr('stroke', '#fff').attr('stroke-width', 2.5)
       linkGroup.selectAll('path').attr('stroke', '#C0C0C0').attr('stroke-width', 1.5)
       // 高亮选中节点
-      d3.select(event.target).attr('stroke', '#E91E63').attr('stroke-width', 4)
+      d3.select(event.target).attr('stroke', HIGHLIGHT_NODE).attr('stroke-width', 4)
       // 高亮与此节点相连的边
       link.filter(l => l.source.id === d.id || l.target.id === d.id)
-        .attr('stroke', '#E91E63')
+        .attr('stroke', HIGHLIGHT_NODE)
         .attr('stroke-width', 2.5)
       
       selectedItem.value = {

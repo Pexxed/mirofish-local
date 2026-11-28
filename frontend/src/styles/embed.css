@@ -1,0 +1,120 @@
+/*
+ * Embed theme: graphite and paper white. Active only under html.embed (see src/embed.js).
+ * No purple, no gradients, no glow or shadow beyond a hairline, system font stack.
+ * One muted accent (desaturated teal) for the highlighted node, links and the focus ring.
+ * Upstream pages (not embed) are not touched by anything in this file.
+ */
+html.embed {
+  --embed-paper: #F7F5F0;
+  --embed-white: #FFFFFF;
+  --embed-graphite: #2B2D31;
+  --embed-graphite-soft: #3A3D42;
+  --embed-muted: #6B6E74;
+  --embed-line: #D9D6CE;
+  --embed-accent: #3E6B73;
+  color-scheme: light;
+}
+
+html.embed,
+html.embed body {
+  margin: 0;
+  background: var(--embed-paper);
+  color: var(--embed-graphite);
+}
+
+/* System font stack everywhere (upstream asks for web fonts and a monospace face). */
+html.embed #app,
+html.embed #app *,
+html.embed #app *::before,
+html.embed #app *::after {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !important;
+}
+
+/* No gradients, glow, blur or shadow anywhere. */
+html.embed #app *,
+html.embed #app *::before,
+html.embed #app *::after {
+  background-image: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+/* The glowing pulse of the graph memory icon (drop-shadow in its keyframes). */
+html.embed .memory-icon-wrapper {
+  animation: none !important;
+}
+
+html.embed ::-webkit-scrollbar-track {
+  background: var(--embed-paper);
+}
+html.embed ::-webkit-scrollbar-thumb {
+  background: #B9B6AE;
+}
+html.embed ::-webkit-scrollbar-thumb:hover {
+  background: var(--embed-muted);
+}
+
+/*
+ * The text panes (people, feed, report, talk) reuse upstream components whose stylesheets
+ * carry blue, green, orange and purple accents. They are shown in graphite only.
+ */
+html.embed #panel-people,
+html.embed #panel-feed,
+html.embed #panel-report,
+html.embed #panel-talk {
+  filter: grayscale(1);
+}
+
+/* Graph pane: explicit overrides of upstream purple, pink and green. */
+html.embed .graph-panel {
+  background-color: var(--embed-white) !important;
+}
+html.embed .graph-legend,
+html.embed .detail-panel {
+  border-color: var(--embed-line) !important;
+  border-radius: 0 !important;
+}
+html.embed .legend-title {
+  color: var(--embed-graphite) !important;
+}
+html.embed input:checked + .slider {
+  background-color: var(--embed-accent) !important;
+}
+html.embed .loading-spinner {
+  border-color: var(--embed-line) !important;
+  border-top-color: var(--embed-accent) !important;
+}
+html.embed .memory-icon,
+html.embed .finished-hint .hint-icon {
+  color: var(--embed-white) !important;
+}
+html.embed .graph-building-hint {
+  background: var(--embed-graphite) !important;
+  border-radius: 0 !important;
+  filter: none !important;
+}
+html.embed .self-loop-header {
+  background: var(--embed-paper) !important;
+  border-color: var(--embed-line) !important;
+}
+
+/* Belt and braces: upstream purple and indigo rules that live in parts embed mode does not render. */
+html.embed .tool-purple,
+html.embed .tool-badge.tool-purple,
+html.embed .tool-purple .tool-icon-wrapper,
+html.embed .period-multiplier,
+html.embed .param-value.highlight,
+html.embed .cursor-blink {
+  background: var(--embed-paper) !important;
+  color: var(--embed-graphite) !important;
+  stroke: var(--embed-graphite) !important;
+}
+
+/* Visible keyboard focus. */
+html.embed button:focus-visible,
+html.embed textarea:focus-visible,
+html.embed input:focus-visible {
+  outline: 2px solid var(--embed-accent);
+  outline-offset: 1px;
+}
