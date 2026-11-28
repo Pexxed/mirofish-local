@@ -71,13 +71,25 @@ class GraphBuilderService:
         
         self.client = get_zep_client(self.api_key)
         self.task_manager = TaskManager()
-    
+        # mirofish-local fork: set by _wait_for_batch when it tolerated failed chunks.
+        self.last_failed_chunks = 0
+        self.last_total_chunks = 0
+
+    def chunk_failure_note(self) -> str:
+        """English note for the task message when some chunks could not be read ('' when none)."""
+        if not self.last_failed_chunks:
+            return ""
+        return (
+            f"Graph built; {self.last_failed_chunks} of {self.last_total_chunks} "
+            f"chunks could not be read"
+        )
+
     def build_graph_async(
         self,
         text: str,
         ontology: Dict[str, Any],
         graph_name: str = "MiroFish Graph",
-        chunk_size: int = 500,
+        chunk_size: Optional[int] = None,
         chunk_overlap: int = 50,
         batch_size: int = 350
     ) -> str:
@@ -96,6 +108,8 @@ class GraphBuilderService:
             任务ID
         """
         # 创建任务
+        if chunk_size is None:
+            chunk_size = Config.DEFAULT_CHUNK_SIZE
         task_id = self.task_manager.create_task(
             task_type="graph_build",
             metadata={
@@ -208,6 +222,7 @@ class GraphBuilderService:
                 "graph_id": graph_id,
                 "graph_info": graph_info.to_dict(),
                 "chunks_processed": total_chunks,
+                "failed_chunk_count": self.last_failed_chunks,
             })
             
         except Exception as e:
@@ -633,8 +648,19 @@ class GraphBuilderService:
         submission: BatchSubmission,
         progress_callback: Optional[Callable] = None,
         timeout: int | None = None,
+        max_failed_share: float | None = None,
     ) -> List[str]:
-        """Wait for a Batch API terminal state and validate every item."""
+        """Wait for a Batch API terminal state and validate every item.
+
+        mirofish-local fork: a batch that ends as ``partial`` is accepted when the share of
+        failed items is at most ``max_failed_share`` (default ``Config.MAX_FAILED_CHUNK_SHARE``).
+        The count is left in ``self.last_failed_chunks`` / ``self.last_total_chunks`` and only the
+        episodes that succeeded are returned. Anything else that is not ``succeeded`` raises.
+        """
+        if max_failed_share is None:
+            max_failed_share = Config.MAX_FAILED_CHUNK_SHARE
+        self.last_failed_chunks = 0
+        self.last_total_chunks = submission.item_count
 
         timeout = timeout or ZEP_INGESTION_WAIT_TIMEOUT_SECONDS
         start_time = time.time()
@@ -671,16 +697,28 @@ class GraphBuilderService:
             time.sleep(3)
 
         items = self._list_batch_items(submission.batch_id)
+        tolerated = False
         if status != "succeeded":
             failed_items = [
                 item for item in items
                 if getattr(item, "status", None) not in {"succeeded", "skipped"}
             ]
             first_error = getattr(failed_items[0], "error", None) if failed_items else None
-            raise RuntimeError(
-                f"Zep batch {submission.batch_id} ended as {status}; "
-                f"failed_items={len(failed_items)}; first_error={first_error}"
-            )
+            total = submission.item_count
+            if (
+                status == "partial"
+                and failed_items
+                and len(items) == total
+                and all(getattr(i, "status", None) == "failed" for i in failed_items)
+                and len(failed_items) / total <= max_failed_share
+            ):
+                tolerated = True
+                self.last_failed_chunks = len(failed_items)
+            else:
+                raise RuntimeError(
+                    f"Zep batch {submission.batch_id} ended as {status}; "
+                    f"failed_items={len(failed_items)}; first_error={first_error}"
+                )
         if len(items) != submission.item_count:
             raise RuntimeError(
                 f"Zep batch {submission.batch_id} contains {len(items)} items, "
@@ -696,6 +734,8 @@ class GraphBuilderService:
             item_status = getattr(item, "status", None)
             episode_uuid = getattr(item, "episode_uuid", None)
             source_uuid = getattr(item, "source_uuid", None)
+            if tolerated and item_status == "failed":
+                continue  # a chunk that could not be read, within the allowed share
             if item_status != "succeeded" or not episode_uuid:
                 raise RuntimeError(
                     f"Zep batch {submission.batch_id} returned an incomplete item"

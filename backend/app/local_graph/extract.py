@@ -8,12 +8,16 @@ the OpenAI-compatible ``LLMClient`` once for JSON. Tests inject a fake.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import secrets
+import threading
 from typing import Any, Callable, Dict, List, Optional
 
-from .store import LocalGraphStore, normalise_name
+from .store import LocalGraphStore, claim_lease_seconds, normalise_name
+
+logger = logging.getLogger("mirofish.local_graph")
 
 Extractor = Callable[[str, Dict[str, Any]], Dict[str, Any]]
 
@@ -101,6 +105,33 @@ def _clip(value: Any, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
+_RELATION_LIST_KEYS = ("relations", "relationships", "edges", "links", "triples", "facts")
+_SOURCE_KEYS = ("source", "from", "subject", "head", "source_entity", "source_name", "entity1", "start")
+_TARGET_KEYS = ("target", "to", "object", "tail", "target_entity", "target_name", "entity2", "end")
+_TYPE_KEYS = ("type", "relation", "relation_type", "predicate", "name", "label")
+_FACT_KEYS = ("fact", "description", "sentence", "text")
+_ENTITY_LIST_KEYS = ("entities", "nodes", "entity_list")
+
+
+def _first_list(raw: Dict[str, Any], keys: tuple) -> list:
+    for key in keys:
+        value = raw.get(key)
+        if isinstance(value, list) and value:
+            return value
+    return []
+
+
+def _pick(item: Dict[str, Any], keys: tuple) -> Any:
+    """First non-empty value among ``keys``; a nested ``{"name": ...}`` is reduced to its name."""
+    for key in keys:
+        value = item.get(key)
+        if isinstance(value, dict):
+            value = value.get("name") or value.get("id")
+        if isinstance(value, (str, int, float)) and str(value).strip():
+            return value
+    return None
+
+
 def parse_extraction(raw: Any) -> Dict[str, List[Dict[str, Any]]]:
     """Coerce whatever the model returned into ``{entities, relations}`` (never raises)."""
     if isinstance(raw, str):
@@ -117,12 +148,12 @@ def parse_extraction(raw: Any) -> Dict[str, List[Dict[str, Any]]]:
     if not isinstance(raw, dict):
         raw = {}
     entities: List[Dict[str, Any]] = []
-    for item in (raw.get("entities") or [])[: MAX_ENTITIES * 2]:
+    for item in _first_list(raw, _ENTITY_LIST_KEYS)[: MAX_ENTITIES * 2]:
         if isinstance(item, str):
             item = {"name": item}
         if not isinstance(item, dict):
             continue
-        name = _clip(item.get("name"), MAX_NAME)
+        name = _clip(_pick(item, ("name", "entity", "id", "label")), MAX_NAME)
         if not name:
             continue
         attrs = item.get("attributes")
@@ -136,19 +167,27 @@ def parse_extraction(raw: Any) -> Dict[str, List[Dict[str, Any]]]:
         if len(entities) >= MAX_ENTITIES:
             break
     relations: List[Dict[str, Any]] = []
-    for item in (raw.get("relations") or raw.get("edges") or [])[: MAX_RELATIONS * 2]:
+    raw_relations = _first_list(raw, _RELATION_LIST_KEYS)
+    dropped = 0
+    for item in raw_relations[: MAX_RELATIONS * 2]:
         if not isinstance(item, dict):
+            dropped += 1
             continue
-        source, target = _clip(item.get("source"), MAX_NAME), _clip(item.get("target"), MAX_NAME)
+        source = _clip(_pick(item, _SOURCE_KEYS), MAX_NAME)
+        target = _clip(_pick(item, _TARGET_KEYS), MAX_NAME)
         if not source or not target:
+            dropped += 1
             continue
         relations.append({
             "source": source, "target": target,
-            "type": _clip(item.get("type") or item.get("name"), 80),
-            "fact": _clip(item.get("fact"), MAX_FACT),
+            "type": _clip(_pick(item, _TYPE_KEYS), 80),
+            "fact": _clip(_pick(item, _FACT_KEYS), MAX_FACT),
         })
         if len(relations) >= MAX_RELATIONS:
             break
+    if dropped:
+        logger.warning("extraction answer: %d of %d relations had no usable source/target and were dropped",
+                       dropped, len(raw_relations))
     return {"entities": entities, "relations": relations}
 
 
@@ -177,6 +216,16 @@ def _clean_attributes(attrs: Dict[str, Any], type_def: Optional[Dict[str, Any]])
 
 
 _SENTENCE = re.compile(r"(?<=[.!?。！？])\s*")
+
+
+_ARTICLE = re.compile(r"^(the|a|an)\s+")
+
+
+def loose_key(name: str) -> str:
+    """Matching key that also ignores punctuation and a leading article ('The Acme, Inc.' = 'acme inc')."""
+    key = re.sub(r"[^\w\s]", " ", normalise_name(name))
+    key = " ".join(key.split())
+    return _ARTICLE.sub("", key) or key
 
 
 def merge_summary(existing: str, new: str, cap: Optional[int] = None) -> str:
@@ -226,16 +275,24 @@ def apply_extraction(store: LocalGraphStore, graph_id: str, episode: Dict[str, A
     with store.transaction():
         if not store.graph_exists(graph_id):
             return counts  # graph deleted while the episode was being processed
+        # Relations find their endpoints by the entity matching key, then by a looser key
+        # (punctuation and a leading article ignored), then in the graph; an endpoint that
+        # is still unknown becomes a bare node.
         by_norm: Dict[str, dict] = {}
+        by_loose: Dict[str, dict] = {}
         for ent in parsed["entities"]:
-            by_norm[normalise_name(ent["name"])] = upsert(ent["name"], ent["type"], ent["summary"], ent["attributes"])
+            node = upsert(ent["name"], ent["type"], ent["summary"], ent["attributes"])
+            by_norm[normalise_name(ent["name"])] = node
+            by_loose.setdefault(loose_key(ent["name"]), node)
         for rel in parsed["relations"]:
             ends = []
             for end_name in (rel["source"], rel["target"]):
-                node = by_norm.get(normalise_name(end_name)) or store.find_node_by_name(graph_id, end_name)
+                node = (by_norm.get(normalise_name(end_name)) or by_loose.get(loose_key(end_name))
+                        or store.find_node_by_name(graph_id, end_name))
                 if node is None:
                     node = upsert(end_name)
                     by_norm[normalise_name(end_name)] = node
+                    by_loose.setdefault(loose_key(end_name), node)
                 ends.append(node)
             src, dst = ends
             if src["uuid"] == dst["uuid"]:
@@ -269,19 +326,70 @@ def _edge_name(raw_type: str, edge_types: Dict[str, Dict[str, Any]], src: dict, 
     return DEFAULT_EDGE_NAME
 
 
-def process_episode(store: LocalGraphStore, episode: Dict[str, Any], extractor: Extractor) -> Optional[str]:
-    """Extract and merge one episode. Always marks it processed; returns the error text, if any."""
+class ClaimLost(RuntimeError):
+    """The claim on an episode was taken over by another worker while we were extracting."""
+
+
+class _ClaimHeartbeat:
+    """Renews a claim every ``interval`` seconds until stopped (a timer thread)."""
+
+    def __init__(self, store: LocalGraphStore, ep_uuid: str, token: str, interval: float):
+        self._store, self._uuid, self._token, self._interval = store, ep_uuid, token, interval
+        self._stop = threading.Event()
+        self.lost = False
+        self._thread = threading.Thread(target=self._run, name="local-graph-claim-heartbeat", daemon=True)
+
+    def __enter__(self) -> "_ClaimHeartbeat":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._stop.set()
+        self._thread.join(5.0)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self._interval):
+            try:
+                if not self._store.renew_claim(self._uuid, self._token):
+                    self.lost = True
+                    return
+            except Exception:  # noqa: BLE001 - a busy database must not kill the heartbeat
+                logger.warning("could not renew the claim on episode %s", self._uuid, exc_info=True)
+
+
+def process_episode(store: LocalGraphStore, episode: Dict[str, Any], extractor: Extractor,
+                    heartbeat_seconds: Optional[float] = None) -> Optional[str]:
+    """Extract and merge one episode. Always marks it processed; returns the error text, if any.
+
+    While the extractor runs, the claim is renewed every ``heartbeat_seconds`` (default: a
+    fifteenth of the lease, 60 s for the default 900 s). An episode that carries a ``claim_token``
+    is only written and finished if that claim is still ours; otherwise nothing is changed and
+    a "claim lost" message is returned.
+    """
     graph_id = episode["graph_id"]
+    token = episode.get("claim_token")
+    if heartbeat_seconds is None:
+        heartbeat_seconds = max(0.02, claim_lease_seconds() / 15.0)
     try:
         if not store.graph_exists(graph_id):
             raise RuntimeError("graph no longer exists")
         ontology = store.get_ontology(graph_id)
-        parsed = parse_extraction(extractor(episode["data"][: max_input_chars()], ontology))
+        text = episode["data"][: max_input_chars()]
+        if token:
+            with _ClaimHeartbeat(store, episode["uuid"], token, heartbeat_seconds):
+                raw = extractor(text, ontology)
+        else:
+            raw = extractor(text, ontology)
+        parsed = parse_extraction(raw)
         with store.transaction():
+            if token and not store.owns_claim(episode["uuid"], token):
+                raise ClaimLost("claim on the episode was lost; result discarded")
             apply_extraction(store, graph_id, episode, parsed)
-            store.finish_episode(episode["uuid"], None)
+            store.finish_episode(episode["uuid"], None, claim_token=token)
         return None
+    except ClaimLost as exc:
+        return f"ClaimLost: {exc}"  # the new holder finishes the episode; do not touch it
     except Exception as exc:  # noqa: BLE001 - an extraction failure must not hang the pipeline
         message = f"{type(exc).__name__}: {exc}"[:500]
-        store.finish_episode(episode["uuid"], message)
+        store.finish_episode(episode["uuid"], message, claim_token=token)
         return message

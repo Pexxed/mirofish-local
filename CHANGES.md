@@ -41,3 +41,19 @@ OpenAI-compatible LLM (`LLM_BASE_URL`), one call per episode.
 ### Documentation
 
 - `README.md` - a notice at the top that this is a modified fork, and a section "What this fork changes".
+
+## 2026-11-28 - package F1: graph build hardening
+
+### Changed
+
+- `backend/app/services/graph_builder.py` - `_wait_for_batch` accepts a batch that ends as `partial` when the share of failed chunks is at most `max_failed_share` (default `Config.MAX_FAILED_CHUNK_SHARE`, env `MIROFISH_MAX_FAILED_CHUNKS`, default 0.25). Only the succeeded episodes are returned; the count is kept in `last_failed_chunks` / `last_total_chunks`; `chunk_failure_note()` gives the message "Graph built; N of M chunks could not be read". Above the share, or when every chunk failed, it raises as before. `build_graph_async` defaults its chunk size to `Config.DEFAULT_CHUNK_SIZE`.
+- `backend/app/api/graph.py` - the build request uses `Config.DEFAULT_CHUNK_SIZE` when it carries no `chunk_size` (the project's stored value was always upstream's 500 and could not tell "chosen" from "never set"); the task message carries the failed-chunk note; the task result gains `failed_chunk_count`. Chunk overlap is unchanged (50).
+- `backend/app/config.py` - `DEFAULT_CHUNK_SIZE` reads `MIROFISH_CHUNK_SIZE` (default 1800, was 500); new `MAX_FAILED_CHUNK_SHARE`. Invalid or out-of-range values fall back to the defaults.
+- `backend/app/local_graph/store.py` - episode claims carry a token (`claim_token` column, added to older databases on start-up). New `renew_claim`, `owns_claim`; `finish_episode` can be limited to the holder of a token and then returns False when the claim was lost. The lease is configurable (`LOCAL_GRAPH_CLAIM_LEASE_SECONDS`, default 900).
+- `backend/app/local_graph/extract.py` - `process_episode` renews the claim from a timer thread (every lease/15, 60 s by default) while the model call runs, and discards its result (writes nothing) if the claim was lost in the meantime. The extraction answer is read more tolerantly: relation lists named `relationships`/`edges`/`links`/`triples`, endpoints named `from`/`to`/`subject`/`object` etc. (also as `{"name": ...}`), entity lists named `nodes`; dropped relations are logged. Relation endpoints are matched by the entity key, then by a looser key (punctuation and a leading article ignored), then in the graph; an endpoint that is still unknown becomes a bare `Entity` node; unknown relation types and type/endpoint mismatches stay as `RELATES_TO`.
+- `backend/app/local_graph/worker.py` - `LOCAL_GRAPH_WORKERS` now defaults to 3 (was 1).
+- `backend/tests/test_ontology_attributes.py`, `test_zep_cloud_contracts.py`, `test_zep_cloud_validation_script.py`, `test_zep_entity_reader_edges.py`, `test_zep_retry_and_client.py` - skipped with a reason when `zep_cloud` is not installed (tests unchanged).
+
+### Added
+
+- `backend/tests/test_local_graph_build.py` - tests for all of the above (fake extractors, no network).
