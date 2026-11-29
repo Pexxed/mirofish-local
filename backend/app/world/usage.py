@@ -166,9 +166,7 @@ def record(scope_dir: Optional[str], stage: str, model: str, response_or_usage: 
     if not scope_dir:
         return
     tokens_in, tokens_out = tokens_of(response_or_usage)
-    path = os.path.join(scope_dir, USAGE_FILE)
-    with _locked(scope_dir):
-        data = _load(path)
+    def apply(data: Dict[str, Any]) -> None:
         entry = data.get(stage)
         if not isinstance(entry, dict):
             entry = _empty()
@@ -182,6 +180,16 @@ def record(scope_dir: Optional[str], stage: str, model: str, response_or_usage: 
         by_model[str(model)] = _count(by_model.get(str(model))) + 1
         entry["by_model"] = by_model
         data[stage] = entry
+
+    _update(scope_dir, apply)
+
+
+def _update(scope_dir: str, change: Any) -> None:
+    """Read ``usage.json`` under the lock, apply ``change(data)``, write it back atomically."""
+    path = os.path.join(scope_dir, USAGE_FILE)
+    with _locked(scope_dir):
+        data = _load(path)
+        change(data)
         handle, temp = tempfile.mkstemp(dir=scope_dir, prefix=".usage-", suffix=".tmp")
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as out:
@@ -193,6 +201,21 @@ def record(scope_dir: Optional[str], stage: str, model: str, response_or_usage: 
             raise
 
 
+def record_dropped(scope_dir: Optional[str], n: int) -> None:
+    """Add ``n`` invalid or missing batched decisions to ``usage.actions.dropped``."""
+    n = _count(n)
+    if not scope_dir or n == 0:
+        return
+
+    def apply(data: Dict[str, Any]) -> None:
+        entry = data.get("actions")
+        entry = {**_empty(), **entry} if isinstance(entry, dict) else _empty()
+        entry["dropped"] = _count(entry.get("dropped")) + n
+        data["actions"] = entry
+
+    _update(scope_dir, apply)
+
+
 def safe_record(*args: Any, **kwargs: Any) -> None:
     """``record`` that only logs: bookkeeping must never fail a model call."""
     try:
@@ -202,8 +225,13 @@ def safe_record(*args: Any, **kwargs: Any) -> None:
 
 
 def read(scope_dir: str) -> Dict[str, Any]:
-    """The usage of a scope folder ({} if nothing was counted)."""
-    return _load(os.path.join(scope_dir, USAGE_FILE))
+    """The usage of a scope folder; ``actions`` is always there and carries ``dropped`` (0 if absent)."""
+    data = _load(os.path.join(scope_dir, USAGE_FILE))
+    entry = data.get("actions")
+    entry = {**_empty(), **entry} if isinstance(entry, dict) else _empty()
+    entry["dropped"] = _count(entry.get("dropped"))
+    data["actions"] = entry
+    return data
 
 
 # ------------------------------------------------------------------ the simulation's agents (camel)

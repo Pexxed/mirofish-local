@@ -3,6 +3,25 @@
 MiroFish is licensed under AGPL-3.0. This file records the modifications made
 in this fork, as section 5 of the licence asks for prominent notices of changes.
 
+## 2026-11-29 - package F5: model per stage, usage, graph quality, round digests
+
+### Added
+
+- `backend/app/world/models.py` - stages `extraction`, `personas`, `actions`, `pulse`, `report`; `model_for(stage)` reads `LLM_MODEL_<STAGE>` at every call and falls back to `LLM_MODEL_NAME`; `stage_env()` for child processes. No dependency on the rest of the back end (the simulation scripts import it).
+- `backend/app/world/usage.py` - `usage.json` per scope folder (project or simulation): calls, failed, tokens, ms and calls per model, per stage; atomic write under a lock file (threads and processes); `record_dropped()` counts `actions.dropped`; `instrument_model()` counts the OASIS agents' camel model calls.
+- `backend/app/world/digests.py` - one plain-text digest per round and platform, queued as an episode marked as simulation material.
+- `backend/app/world/graph_stats.py` - nodes, edges, edges per node, isolated nodes, components, edge types.
+- `backend/app/api/stats.py` - `GET /api/simulation/<id>/usage`, `GET /api/graph/project/<id>/usage`, `GET /api/graph/<id>/stats`.
+- `backend/scripts/stage_support.py` - stage model and usage counting for the simulation scripts.
+- `backend/tests/test_stages.py`.
+
+### Changed
+
+- `backend/app/utils/llm_client.py`, `openai_chat_compat.py` - `LLMClient(stage=..., scope_dir=...)` picks the stage's model and counts each call (the scope defaults to the calling thread's, `usage.scope`); `chat_json(on_raw=...)` hands out the raw answer.
+- Call sites use their stage: ontology and graph extraction (`extraction`), profile and configuration generation (`personas`), report agent and tools (`report`), verdict (`pulse`), simulation scripts (`actions`).
+- `backend/app/local_graph/extract.py` - the extraction prompt demands relations between the listed entities and allows `RELATES_TO` when no listed type fits; with `MIROFISH_GRAPH_DEBUG=1` every raw answer is appended to `graph_extraction_raw.jsonl` in the project folder.
+- `backend/scripts/run_*_simulation.py` - model per stage, usage counting, round digests.
+
 ## 2026-11-28 - local graph store replaces Zep Cloud
 
 Goal: run the back end with no Zep key and with nothing leaving the machine.
