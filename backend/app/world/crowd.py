@@ -54,7 +54,8 @@ CONTENT_LIMIT = 600
 SYSTEM = (
     "You play several social media users at once. For each user you get a persona, a memory note and the "
     "feed that user sees. Choose exactly one action per user, as that user would, using only that user's own "
-    "feed ids. " + promptkit.DATA_RULE + "Reply with one JSON object only."
+    "feed ids. A user whose feed is empty writes a post about the product or the topic itself and never "
+    "mentions the feed or that it is quiet. " + promptkit.DATA_RULE + "Reply with one JSON object only."
 )
 
 

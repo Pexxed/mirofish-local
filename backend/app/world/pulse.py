@@ -46,9 +46,16 @@ SYSTEM = (
 
 
 def stratified_sample(pop: Dict[str, Any], size: int, round_num: int, seed: int) -> List[Dict[str, Any]]:
-    """The members to ask: at least one leader, crowd segments in proportion; ordered leaders first."""
+    """The members to ask: at least one leader, crowd segments in proportion; ordered leaders first.
+
+    Only people answer the purchase question: organisation accounts (a rival company, a retailer)
+    are left out. A world without any person falls back to every leader (the old behaviour).
+    """
     leaders = list(pop.get("leaders") or [])
     crowd = list(pop.get("crowd") or [])
+    people = [p for p in leaders if p.get("kind") != "organisation"]
+    if people or crowd:
+        leaders = people
     size = max(0, min(size, len(leaders) + len(crowd)))
     if size == 0:
         return []

@@ -189,8 +189,15 @@ def event_post(kind: str, text: str) -> str:
 
 
 # ------------------------------------------------------------------ memory note in the system prompt
+EMPTY_FEED_RULE = ("If your feed is empty or quiet, write about the product or the topic itself in your own voice; "
+                   "never mention the feed, the timeline or that it is quiet.")
+
+
 def system_with_note(base: str, note: str, mark: Optional[str] = None) -> str:
-    """The persona's system prompt plus its memory note, which is data: capped and between random boundaries."""
+    """The persona's system prompt plus its memory note, which is data: capped and between random boundaries.
+
+    The empty-feed rule is added once, so a first post of a round does not talk about an empty feed."""
+    base = base if EMPTY_FEED_RULE in base else f"{base}\n\n{EMPTY_FEED_RULE}"
     note = (note or "").strip()
     if not note:
         return base

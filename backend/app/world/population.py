@@ -355,6 +355,32 @@ def make_crowd_batch(segment: Dict[str, Any], count: int, seed: int, batch_no: i
     return out
 
 
+def unique_names(people: List[Dict[str, Any]], taken: List[str], seed: int) -> int:
+    """Rename crowd members whose name is already used in the world (no model call).
+
+    Replacements come from a seeded walk over the first x last name lists; the agent id is the tie
+    breaker of last resort. Changes ``name`` and ``username`` in place; returns how many were renamed.
+    """
+    used = {str(n).strip().lower() for n in taken if n}
+    rng = random.Random(zlib.crc32(f"{seed}:names".encode()))
+    pool = [f"{f} {l}" for f in FIRST_NAMES for l in LAST_NAMES]
+    rng.shuffle(pool)
+    renamed = 0
+    for person in people:
+        key = str(person.get("name") or "").strip().lower()
+        if key and key not in used:
+            used.add(key)
+            continue
+        while pool and pool[-1].lower() in used:
+            pool.pop()
+        new = pool.pop() if pool else f"{FIRST_NAMES[person['agent_id'] % len(FIRST_NAMES)]} {person['agent_id']}"
+        person["name"] = new
+        person["username"] = _slug(new, person["agent_id"])
+        used.add(new.lower())
+        renamed += 1
+    return renamed
+
+
 # ------------------------------------------------------------------ files
 def _profile_objects(population: Population) -> list:
     from ..services.oasis_profile_generator import OasisAgentProfile
@@ -424,6 +450,7 @@ def build_population(world_dir: str, graph_entities: List[Any], requirement: str
                 next_id += 1
             wanted -= take
             batch_no += 1
+    unique_names(crowd, [p.get("name") for p in leaders], cfg["seed"])
 
     population = Population(world_dir=world_dir, segments=segments, leaders=leaders, crowd=crowd,
                             newswire_id=next_id, seed=cfg["seed"], platforms=cfg["platforms"],

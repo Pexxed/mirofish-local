@@ -3,6 +3,18 @@
 MiroFish is licensed under AGPL-3.0. This file records the modifications made
 in this fork, as section 5 of the licence asks for prominent notices of changes.
 
+## 2026-11-29 - package F7: findings of the first real runs
+
+### Changed
+
+- Pulse: only people answer the purchase question (individual leaders and the crowd); organisation
+  accounts such as a rival company are left out of the sample. A world without any person keeps
+  the old behaviour (every leader).
+- Crowd names are unique within a world: after generation, a name already used (also by a leader)
+  is replaced by rule from the first x last name lists (seeded, no model call).
+- Empty feeds: the leaders' system prompt (`world/engine.system_with_note`) and the crowd's
+  decision prompt say to write about the product or topic and never mention an empty or quiet feed.
+
 ## 2026-11-29 - package F6: the world's report works behind the model proxy
 
 ### Changed
