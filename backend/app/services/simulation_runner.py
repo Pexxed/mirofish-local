@@ -21,6 +21,7 @@ from queue import Queue
 from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.locale import get_locale, set_locale
+from ..world.models import stage_env
 from ..utils.zep import (
     ZEP_HTTP_REQUEST_TIMEOUT_SECONDS,
     ZEP_INGESTION_WAIT_TIMEOUT_SECONDS,
@@ -554,6 +555,8 @@ class SimulationRunner:
             env['PYTHONUTF8'] = '1'  # Python 3.7+ 支持，让所有 open() 默认使用 UTF-8
             env['PYTHONIOENCODING'] = 'utf-8'  # 确保 stdout/stderr 使用 UTF-8
             env['PYTHONUNBUFFERED'] = '1'  # mirofish-local fork: simulation.log is written as it happens
+            # mirofish-local fork (F5): the stage models (LLM_MODEL_<STAGE>) for the agents' model and the round digests
+            env.update(stage_env())
             # mirofish-local fork: keep the simulation process off the internet (model downloads,
             # telemetry). MIROFISH_ALLOW_DOWNLOADS=1 restores upstream behaviour.
             if os.environ.get('MIROFISH_ALLOW_DOWNLOADS') != '1':

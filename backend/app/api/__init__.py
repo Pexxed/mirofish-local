@@ -14,4 +14,4 @@ from . import graph  # noqa: E402, F401
 from . import simulation  # noqa: E402, F401
 from . import report  # noqa: E402, F401
 from . import consumer  # noqa: E402, F401
-
+from . import stats  # noqa: E402, F401  (mirofish-local fork F5: usage and graph stats)

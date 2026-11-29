@@ -19,6 +19,7 @@ from openai import OpenAI
 from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, get_locale, localized, set_locale, t
+from ..world.models import model_for
 from ..utils.openai_chat_compat import create_chat_completion, extract_chat_completion_text
 from ..utils.zep import (
     call_zep_read_with_retry,
@@ -246,11 +247,14 @@ class OasisProfileGenerator:
         base_url: Optional[str] = None,
         model_name: Optional[str] = None,
         zep_api_key: Optional[str] = None,
-        graph_id: Optional[str] = None
+        graph_id: Optional[str] = None,
+        usage_dir: Optional[str] = None
     ):
         self.api_key = api_key or Config.LLM_API_KEY
         self.base_url = base_url or Config.LLM_BASE_URL
-        self.model_name = model_name or Config.LLM_MODEL_NAME
+        # mirofish-local fork (F5): stage "personas"; calls are counted in usage_dir (the simulation's folder)
+        self.model_name = model_name or model_for("personas")
+        self.usage_dir = usage_dir
         
         if not self.api_key:
             raise ValueError("LLM_API_KEY 未配置")
@@ -580,6 +584,8 @@ class OasisProfileGenerator:
                     response_format={"type": "json_object"},
                     temperature=0.7 - (attempt * 0.1),  # 每次重试降低温度
                     # 不设置max_tokens，让LLM自由发挥
+                    stage="personas",
+                    scope_dir=self.usage_dir,
                 )
                 
                 content = extract_chat_completion_text(response)

@@ -358,12 +358,15 @@ def generate_ontology():
         
         # 生成本体
         logger.info("调用 LLM 生成本体定义...")
+        from ..world import usage as world_usage
+
         generator = OntologyGenerator()
-        ontology = generator.generate(
-            document_texts=document_texts,
-            simulation_requirement=simulation_requirement,
-            additional_context=additional_context if additional_context else None
-        )
+        with world_usage.scope(world_usage.project_dir(project.project_id)):  # F5: counted as "extraction"
+            ontology = generator.generate(
+                document_texts=document_texts,
+                simulation_requirement=simulation_requirement,
+                additional_context=additional_context if additional_context else None
+            )
         
         # 保存本体到项目
         entity_count = len(ontology.get("entity_types", []))

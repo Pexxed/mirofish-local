@@ -132,6 +132,7 @@ except ImportError as e:
 
 # mirofish-local fork: token counter that needs no download (this folder is on sys.path: the script is run in place)
 from offline_token_counter import token_counter_kwargs  # noqa: E402
+from stage_support import actions_model_name, count_actions_usage  # noqa: E402
 from active_agents import select_active_agent_ids  # noqa: E402
 
 
@@ -440,11 +441,8 @@ class TwitterSimulationRunner:
         # 优先从 .env 读取配置
         llm_api_key = os.environ.get("LLM_API_KEY", "")
         llm_base_url = os.environ.get("LLM_BASE_URL", "")
-        llm_model = os.environ.get("LLM_MODEL_NAME", "")
-        
-        # 如果 .env 中没有，则使用 config 作为备用
-        if not llm_model:
-            llm_model = self.config.get("llm_model", "gpt-4o-mini")
+        # mirofish-local fork (F5): stage "actions" (LLM_MODEL_ACTIONS, else LLM_MODEL_NAME, else the run configuration)
+        llm_model = actions_model_name(self.config)
         
         # 设置 camel-ai 所需的环境变量
         if llm_api_key:
@@ -458,12 +456,13 @@ class TwitterSimulationRunner:
         
         print(f"LLM配置: model={llm_model}, base_url={llm_base_url[:40] if llm_base_url else '默认'}...")
         
-        return ModelFactory.create(
+        model = ModelFactory.create(
             model_platform=ModelPlatformType.OPENAI,
             model_type=llm_model,
             # mirofish-local fork: no tiktoken download (see offline_token_counter.py; MIROFISH_TIKTOKEN=1 opts out)
             **token_counter_kwargs(),
         )
+        return count_actions_usage(model, self.simulation_dir, llm_model)
     
     def _get_active_agents_for_round(
         self, 

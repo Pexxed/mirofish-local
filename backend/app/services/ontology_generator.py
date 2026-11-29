@@ -198,7 +198,7 @@ class OntologyGenerator:
     """
     
     def __init__(self, llm_client: Optional[LLMClient] = None):
-        self.llm_client = llm_client or LLMClient()
+        self.llm_client = llm_client or LLMClient(stage="extraction")  # F5: model of the extraction stage
     
     def generate(
         self,

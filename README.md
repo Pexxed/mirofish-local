@@ -294,5 +294,27 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
   Note that OASIS's default Twitter recommender needs the `Twitter/twhin-bert-base` model, which is only
   available offline when it is already in the local Hugging Face cache; the Reddit platform needs no model download.
 
+- **Model per stage** (environment). `LLM_MODEL_EXTRACTION` (ontology, graph extraction, digests),
+  `LLM_MODEL_PERSONAS` (profiles, simulation configuration, population), `LLM_MODEL_ACTIONS` (the
+  simulated agents), `LLM_MODEL_PULSE` (verdict, pulse), `LLM_MODEL_REPORT` (report agent and chat). Each
+  falls back to `LLM_MODEL_NAME`; the value is sent as the request's `model`. They are read at every
+  call; the simulation process inherits them.
+- **Usage per stage.** Every model call is counted in `usage.json` of the project folder (extraction)
+  or the simulation folder (everything else): `{<stage>: {calls, failed, input_tokens, output_tokens, ms,
+  by_model: {<model>: calls}}}`; `actions` also has `dropped` (invalid batched decisions, 0 if none). Read it
+  with `GET /api/simulation/<simulation_id>/usage` and `GET /api/graph/project/<project_id>/usage`
+  (`{simulation_id|project_id, usage}`; 404 for an unknown or malformed id). Tokens come from the
+  provider's `usage`; an answer without it counts as a call with 0 tokens.
+- **Graph quality.** `GET /api/graph/<graph_id>/stats` answers nodes, edges, `edges_per_node`,
+  `isolated_nodes` / `isolated_share`, `components`, `largest_component` and `edge_types`. The extraction
+  prompt asks for relations between the entities it lists and accepts `RELATES_TO` when no listed type fits.
+- **Round digests.** After each round of each platform the simulation queues one text episode
+  ("Round N on <platform>: Ann posted: ... | Bob commented on ...", at most 3,000 characters) in the
+  simulation's graph, marked `simulation material` in its source description and metadata. A round without
+  a post or comment makes none. `MIROFISH_ROUND_DIGESTS=0` switches it off.
+- **Debug dump.** `MIROFISH_GRAPH_DEBUG=1` appends every raw extraction answer (before any cleaning) to
+  `graph_extraction_raw.jsonl` in the project folder, one JSON line per attempt. Off by default; the file
+  holds model output about your documents, so keep it local.
+
 The source of this modified version is this repository. If you run it as a network service for
 others, AGPL-3.0 section 13 asks you to offer them its source.

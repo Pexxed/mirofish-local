@@ -916,8 +916,13 @@ class ReportAgent:
         self.simulation_id = simulation_id
         self.simulation_requirement = simulation_requirement
         
-        self.llm = llm_client or LLMClient()
-        self.zep_tools = zep_tools or ZepToolsService()
+        # mirofish-local fork (F5): stage "report"; the agent's and its tools' calls are counted
+        # in the simulation's folder
+        from ..world import usage as world_usage
+
+        self.llm = llm_client or LLMClient(
+            stage="report", scope_dir=world_usage.simulation_dir(simulation_id))
+        self.zep_tools = zep_tools or ZepToolsService(llm_client=self.llm)
         
         # 工具定义
         self.tools = self._define_tools()
