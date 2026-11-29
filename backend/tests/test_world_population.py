@@ -396,3 +396,42 @@ def test_no_home_paths_or_keys_in_new_files():
         text = open(os.path.join(here, "app", "world", name + ".py"), encoding="utf-8").read()
         assert "/Users/" not in text and "/private/" not in text
         assert text.startswith("# Added by the mirofish-local fork (2026-11-29, package F4b). AGPL-3.0.")
+
+
+# ------------------------------------------------------------------ wave 5: people-only pulse, unique names
+def test_pulse_asks_people_only_and_falls_back_without_people():
+    org = {"agent_id": 0, "kind": "organisation", "role": "leader"}
+    person = {"agent_id": 1, "kind": "individual", "role": "leader"}
+    crowd = [{"agent_id": 2 + i, "kind": "individual", "role": "crowd", "segment_id": i % 2} for i in range(6)]
+    for r in range(4):
+        picked = pulse.stratified_sample({"leaders": [org, person], "crowd": crowd}, 12, r, 1)
+        assert org not in picked and person in picked and len(picked) == 7
+    assert pulse.stratified_sample({"leaders": [org], "crowd": crowd}, 3, 0, 1)[0]["role"] == "crowd"
+    assert org not in pulse.stratified_sample({"leaders": [org], "crowd": crowd}, 12, 0, 1)
+    assert pulse.stratified_sample({"leaders": [org], "crowd": []}, 5, 0, 1) == [org]  # no people: old behaviour
+
+
+def test_crowd_names_are_unique_in_the_world(model, tmp_path):
+    model.override["crowd"] = lambda inp: {"crowd": [{"name": "Sofia Rossi", "age": 30, "gender": "female",
+                                                      "occupation": "Clerk", "bio": "b", "persona": "p"}
+                                                     for _ in range(inp["count"])]}
+    pop = build(tmp_path, population=60, leaders_max=4)
+    names = [p["name"] for p in pop.leaders + pop.crowd]
+    assert len(names) == 60 and len({n.lower() for n in names}) == 60
+    assert sum(n == "Sofia Rossi" for n in names) == 1
+    usernames = [p["username"] for p in pop.crowd]
+    assert len(set(usernames)) == len(usernames)
+    again = build(tmp_path / "again", population=60, leaders_max=4)
+    assert [p["name"] for p in again.crowd] == [p["name"] for p in pop.crowd]  # by rule, repeatable
+
+
+def test_unique_names_keeps_leader_names_and_runs_out_gracefully():
+    people = [{"agent_id": 10 + i, "name": "Anna Berg"} for i in range(3)]
+    assert population.unique_names(people, ["Anna Berg"], 1) == 3
+    assert len({p["name"] for p in people}) == 3 and all(p["name"] != "Anna Berg" for p in people)
+
+
+def test_crowd_prompt_has_the_empty_feed_rule():
+    from app.world import crowd
+
+    assert "never mentions the feed" in crowd.SYSTEM
