@@ -7,6 +7,7 @@ gracefully adapting request parameters for GPT-5 family models.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Dict, List, Optional
 
 
@@ -25,9 +26,14 @@ def create_chat_completion(
     temperature: Optional[float] = None,
     max_tokens: Optional[int] = None,
     response_format: Optional[Dict[str, Any]] = None,
+    stage: Optional[str] = None,
+    scope_dir: Optional[str] = None,
 ) -> Any:
     """
     Create a chat completion with model-specific request parameters.
+
+    mirofish-local fork (F5): with ``stage`` the call is counted per stage in the usage file of
+    ``scope_dir`` (default: the scope of the current thread); without a scope nothing is counted.
 
     Compatibility strategy:
     - For GPT-5 family, avoid sending temperature by default.
@@ -54,7 +60,20 @@ def create_chat_completion(
         else:
             kwargs["max_tokens"] = max_tokens
 
-    return client.chat.completions.create(**kwargs)
+    if stage is None:
+        return client.chat.completions.create(**kwargs)
+
+    from ..world import usage
+
+    target = scope_dir or usage.current_scope()
+    started = time.monotonic()
+    try:
+        response = client.chat.completions.create(**kwargs)
+    except BaseException:
+        usage.safe_record(target, stage, model, None, (time.monotonic() - started) * 1000, True)
+        raise
+    usage.safe_record(target, stage, model, response, (time.monotonic() - started) * 1000)
+    return response
 
 
 def extract_chat_completion_text(response: Any) -> str:

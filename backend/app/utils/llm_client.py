@@ -6,7 +6,7 @@ LLM客户端封装
 import json
 import logging
 import re
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, Callable, List
 from openai import OpenAI
 
 from ..config import Config
@@ -95,11 +95,25 @@ class LLMClient:
         self,
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
-        model: Optional[str] = None
+        model: Optional[str] = None,
+        stage: Optional[str] = None,
+        scope_dir: Optional[str] = None,
     ):
+        """mirofish-local fork (F5): ``stage`` picks the model (``world.models.model_for``) unless
+        ``model`` is given, and counts every call in the usage file of ``scope_dir`` (default: the
+        scope of the calling thread at the time of the call, see ``world.usage.scope``)."""
         self.api_key = api_key or Config.LLM_API_KEY
         self.base_url = base_url or Config.LLM_BASE_URL
-        self.model = model or Config.LLM_MODEL_NAME
+        self.stage = stage
+        if model:
+            self.model = model
+        elif stage:
+            from ..world.models import model_for
+
+            self.model = model_for(stage)
+        else:
+            self.model = Config.LLM_MODEL_NAME
+        self.scope_dir = scope_dir
         
         if not self.api_key:
             raise ValueError("LLM_API_KEY 未配置")
@@ -126,6 +140,8 @@ class LLMClient:
             temperature=temperature,
             max_tokens=max_tokens,
             response_format=response_format,
+            stage=getattr(self, "stage", None),
+            scope_dir=getattr(self, "scope_dir", None),
         )
     
     def chat(
@@ -162,6 +178,7 @@ class LLMClient:
         temperature: float = 0.3,
         max_tokens: Optional[int] = 4096,
         max_attempts: int = 1,
+        on_raw: Optional[Callable[[str, int], None]] = None,
     ) -> Dict[str, Any]:
         """
         发送聊天请求并返回JSON
@@ -208,6 +225,11 @@ class LLMClient:
                     raise
                 break
 
+            if on_raw is not None:  # F5: the answer exactly as the model returned it, before any cleaning
+                try:
+                    on_raw(extract_chat_completion_text(response), attempt)
+                except Exception:  # noqa: BLE001 - a debug hook must not fail the call
+                    logger.warning("raw-answer hook failed", exc_info=True)
             try:
                 return self._parse_json_response(response)
             except LLMResponseError as error:

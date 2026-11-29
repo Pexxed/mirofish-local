@@ -377,6 +377,7 @@ class SimulationManager:
             
             # 传入graph_id以启用Zep检索功能，获取更丰富的上下文
             generator = OasisProfileGenerator(graph_id=state.graph_id)
+            generator.usage_dir = sim_dir  # F5: counted in the simulation's folder
             
             def profile_progress(current, total, msg):
                 if progress_callback:
@@ -456,6 +457,7 @@ class SimulationManager:
                 )
             
             config_generator = SimulationConfigGenerator()
+            config_generator.usage_dir = sim_dir  # F5: counted in the simulation's folder
             
             if progress_callback:
                 progress_callback(

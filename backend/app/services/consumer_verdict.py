@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 
 from ..config import Config
 from ..utils.logger import get_logger
+from ..world import usage
 
 logger = get_logger('mirofish.consumer.verdict')
 
@@ -232,7 +233,7 @@ def make_llm():
     """The model client (a function so tests can replace it)."""
     from ..utils.llm_client import LLMClient
 
-    return LLMClient()
+    return LLMClient(stage="pulse")
 
 
 def choose_platform(state: Any) -> str:
@@ -326,14 +327,16 @@ def _ask_directly(personas: List[Dict[str, Any]], project_text: str, progress) -
     llm = make_llm()
     done = {"count": 0}
     lock = threading.Lock()
+    usage_scope = usage.current_scope()  # pool threads do not inherit it
 
     def ask(persona: Dict[str, Any]) -> Any:
         try:
-            reply = llm.chat_json(
-                messages=build_direct_messages(persona["profile"], project_text),
-                temperature=0.3,
-                max_tokens=400,
-            )
+            with usage.scope(usage_scope):
+                reply = llm.chat_json(
+                    messages=build_direct_messages(persona["profile"], project_text),
+                    temperature=0.3,
+                    max_tokens=400,
+                )
         except Exception as error:  # one bad reply must not lose the other personas
             logger.warning("Direct verdict call failed for agent %s: %s", persona["agent_id"], error)
             reply = None
@@ -376,7 +379,8 @@ def run_verdict(simulation_id: str, progress=lambda done, total: None) -> Dict[s
     if replies is None:
         project = ProjectManager.get_project(state.project_id)
         project_text = (ProjectManager.get_extracted_text(state.project_id) if project else "") or ""
-        replies = _ask_directly(personas, project_text, progress)
+        with usage.scope(usage.simulation_dir(simulation_id)):  # F5: counted as stage "pulse"
+            replies = _ask_directly(personas, project_text, progress)
 
     answers = [build_answer(p["agent_id"], p["name"], reply) for p, reply in zip(personas, replies)]
     verdict = {

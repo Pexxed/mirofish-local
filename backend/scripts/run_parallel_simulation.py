@@ -176,6 +176,7 @@ except ImportError as e:
 # mirofish-local fork: token counter that needs no download (this folder is on sys.path: the script is run in place)
 from offline_token_counter import token_counter_kwargs  # noqa: E402
 from active_agents import select_active_agent_ids  # noqa: E402
+from stage_support import actions_model_name, count_actions_usage, queue_round_digest  # noqa: E402
 
 
 # Twitter可用动作（不包含INTERVIEW，INTERVIEW只能通过ManualAction手动触发）
@@ -985,7 +986,7 @@ def _get_comment_info(
     return None
 
 
-def create_model(config: Dict[str, Any], use_boost: bool = False):
+def create_model(config: Dict[str, Any], use_boost: bool = False, simulation_dir: Optional[str] = None):
     """
     创建LLM模型
     
@@ -1010,18 +1011,18 @@ def create_model(config: Dict[str, Any], use_boost: bool = False):
         # 使用加速配置
         llm_api_key = boost_api_key
         llm_base_url = boost_base_url
-        llm_model = boost_model or os.environ.get("LLM_MODEL_NAME", "")
+        llm_model = boost_model
         config_label = "[加速LLM]"
     else:
         # 使用通用配置
         llm_api_key = os.environ.get("LLM_API_KEY", "")
         llm_base_url = os.environ.get("LLM_BASE_URL", "")
-        llm_model = os.environ.get("LLM_MODEL_NAME", "")
+        llm_model = ""
         config_label = "[通用LLM]"
     
-    # 如果 .env 中没有模型名，则使用 config 作为备用
-    if not llm_model:
-        llm_model = config.get("llm_model", "gpt-4o-mini")
+    # mirofish-local fork (F5): stage "actions": LLM_MODEL_ACTIONS, else the boost model, else
+    # LLM_MODEL_NAME, else the model in the run configuration
+    llm_model = actions_model_name(config, llm_model)
     
     # 设置 camel-ai 所需的环境变量
     if llm_api_key:
@@ -1035,12 +1036,13 @@ def create_model(config: Dict[str, Any], use_boost: bool = False):
     
     print(f"{config_label} model={llm_model}, base_url={llm_base_url[:40] if llm_base_url else '默认'}...")
     
-    return ModelFactory.create(
+    model = ModelFactory.create(
         model_platform=ModelPlatformType.OPENAI,
         model_type=llm_model,
         # mirofish-local fork: no tiktoken download (see offline_token_counter.py; MIROFISH_TIKTOKEN=1 opts out)
         **token_counter_kwargs(),
     )
+    return count_actions_usage(model, simulation_dir, llm_model)
 
 
 def get_active_agents_for_round(
@@ -1104,7 +1106,7 @@ async def run_twitter_simulation(
     log_info("初始化...")
     
     # Twitter 使用通用 LLM 配置
-    model = create_model(config, use_boost=False)
+    model = create_model(config, use_boost=False, simulation_dir=simulation_dir)
     
     # OASIS Twitter使用CSV格式
     profile_path = os.path.join(simulation_dir, "twitter_profiles.csv")
@@ -1234,6 +1236,8 @@ async def run_twitter_simulation(
         actual_actions, last_rowid = fetch_new_actions_from_db(
             db_path, last_rowid, agent_names
         )
+        # mirofish-local fork (F5): the round's posts and comments go back into the graph as one digest
+        await queue_round_digest(config, "twitter", round_num + 1, actual_actions)
         
         round_action_count = 0
         for action_data in actual_actions:
@@ -1296,7 +1300,7 @@ async def run_reddit_simulation(
     log_info("初始化...")
     
     # Reddit 使用加速 LLM 配置（如果有的话，否则回退到通用配置）
-    model = create_model(config, use_boost=True)
+    model = create_model(config, use_boost=True, simulation_dir=simulation_dir)
     
     profile_path = os.path.join(simulation_dir, "reddit_profiles.json")
     if not os.path.exists(profile_path):
@@ -1433,6 +1437,8 @@ async def run_reddit_simulation(
         actual_actions, last_rowid = fetch_new_actions_from_db(
             db_path, last_rowid, agent_names
         )
+        # mirofish-local fork (F5): the round's posts and comments go back into the graph as one digest
+        await queue_round_digest(config, "reddit", round_num + 1, actual_actions)
         
         round_action_count = 0
         for action_data in actual_actions:

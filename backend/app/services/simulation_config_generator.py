@@ -21,6 +21,7 @@ from openai import OpenAI
 from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, t
+from ..world.models import model_for
 from ..utils.openai_chat_compat import create_chat_completion, extract_chat_completion_text
 from .zep_entity_reader import EntityNode, ZepEntityReader
 
@@ -253,11 +254,14 @@ class SimulationConfigGenerator:
         self,
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
-        model_name: Optional[str] = None
+        model_name: Optional[str] = None,
+        usage_dir: Optional[str] = None
     ):
         self.api_key = api_key or Config.LLM_API_KEY
         self.base_url = base_url or Config.LLM_BASE_URL
-        self.model_name = model_name or Config.LLM_MODEL_NAME
+        # mirofish-local fork (F5): stage "personas"; calls are counted in usage_dir (the simulation's folder)
+        self.model_name = model_name or model_for("personas")
+        self.usage_dir = usage_dir
         
         if not self.api_key:
             raise ValueError("LLM_API_KEY 未配置")
@@ -401,7 +405,7 @@ class SimulationConfigGenerator:
             event_config=event_config,
             twitter_config=twitter_config,
             reddit_config=reddit_config,
-            llm_model=self.model_name,
+            llm_model=model_for("actions"),  # F5: the model of the simulation's agents
             llm_base_url=self.base_url,
             generation_reasoning=" | ".join(reasoning_parts)
         )
@@ -482,6 +486,8 @@ class SimulationConfigGenerator:
                     response_format={"type": "json_object"},
                     temperature=0.7 - (attempt * 0.1),  # 每次重试降低温度
                     # 不设置max_tokens，让LLM自由发挥
+                    stage="personas",
+                    scope_dir=self.usage_dir,
                 )
                 
                 content = extract_chat_completion_text(response)
