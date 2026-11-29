@@ -3,6 +3,20 @@
 MiroFish is licensed under AGPL-3.0. This file records the modifications made
 in this fork, as section 5 of the licence asks for prominent notices of changes.
 
+## 2026-11-29 - package F4b: population, crowd decisions, pulse, memory notes
+
+Modules for the world of the consumer simulation (design note 13.5); the service routes and the world's
+process (package F4a) call them. All model calls use `world.llm.chat_json_stage` (stage models and usage of F5).
+
+### Added
+
+- `backend/app/world/population.py` - `build_population(world_dir, graph_entities, requirement, settings) -> Population`: one `[task:segments]` call (5 to 9 segments, shares sum to 1, fallback segments if the answer is unusable), one `[task:leader]` call per opinion leader (individuals first, then organisations; capped by `leaders_max` and the population), the crowd in `[task:crowd]` batches of `crowd_batch` per segment (counts by largest remainder; a seeded rule gives every batch its own age band, gender order, name pools and emphasis, passed as data; rule-based personas fill what the model leaves out so the counts are exact). Writes `population.json` (personas included) and the OASIS profile files (`reddit_profiles.json`, `twitter_profiles.csv` for the enabled platforms) with upstream's own writers; leaders have agent ids 0..L-1, the crowd follows, the "Newswire" account is last (`newswire_id`). `graph_entities`: `EntityNode` objects as `ZepEntityReader` returns them, or dicts with the same keys.
+- `backend/app/world/crowd.py` - `decide(batch, action_names, scope_dir=None) -> (decisions, dropped)`: one `[task:decisions]` call per batch (stage `actions`); each persona's feed is labelled with its own agent id only; a decision is kept only if its action is allowed and its post and comment ids are in that persona's own feed (arguments per action are fixed in `ACTION_ARGS`, extra arguments are removed); everything else counts in `dropped` (the caller records it with `usage.record_dropped`).
+- `backend/app/world/pulse.py` - `take_pulse(world_dir, round, settings, actions=None, scope_dir=None) -> dict` in the verdict shape plus `round`, `sample`, `method: "pulse"`; stratified sample (one leader at least, segments in proportion, seeded and repeatable), `pulse_batch` personas per `[task:pulse]` call (stage `pulse`), each from its own profile and memory note. The advance's action counts come as the optional keyword `actions`, the design signature having no input for them.
+- `backend/app/world/memory.py` - `update_notes(world_dir, round_actions, feeds, round_num=None)`: rule-based, no model, `notes.json` by agent id, at most 400 characters, newest first, deterministic.
+- `backend/app/world/settings.py` - the world settings of 13.3 (`MIROFISH_POPULATION`, `_LEADERS_MAX`, `_CROWD_BATCH`, `_ACT_SHARE`, `_PULSE_SAMPLE`, `_PULSE_BATCH`, `MIROFISH_PLATFORMS`), clamped; `backend/app/world/promptkit.py` - marker line, `INPUT_JSON` line, data wrapped in random boundaries and capped; `backend/app/world/llm.py` - `chat_json_stage` / `chat_stage` (package F5).
+- `backend/tests/test_world_population.py` - stub model answering per marker, no network.
+
 ## 2026-11-29 - package F5: model per stage, usage, graph quality, round digests
 
 ### Added

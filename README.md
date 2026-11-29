@@ -316,5 +316,17 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
   `graph_extraction_raw.jsonl` in the project folder, one JSON line per attempt. Off by default; the file
   holds model output about your documents, so keep it local.
 
+- **World building blocks** (`backend/app/world/`, used by the world service). `population.py` builds a
+  population from the graph: 5 to 9 consumer segments (one model call), the graph's named individuals and
+  organisations as opinion leaders (one call each, at most `MIROFISH_LEADERS_MAX`, default 8) and a crowd
+  generated in batches of `MIROFISH_CROWD_BATCH` (default 8) personas per call, up to `MIROFISH_POPULATION`
+  (default 30) in all; it writes `population.json` and the OASIS profile files (leaders first, the crowd
+  after, a "Newswire" news account last). `crowd.py` turns one model call into one action per persona of a
+  batch and drops anything invalid (unknown action, an id that is not in that persona's own feed); drops are
+  counted in `usage.actions.dropped`. `pulse.py` asks a stratified sample (`MIROFISH_PULSE_SAMPLE`, default 12,
+  `MIROFISH_PULSE_BATCH` personas per call, default 6) the verdict's question; `memory.py` keeps a note of at
+  most 400 characters per persona by rule. `MIROFISH_ACT_SHARE` (default 0.10) is the share of the crowd that acts
+  per round. Persona texts, feeds and notes are given to the model as data between random markers and capped.
+
 The source of this modified version is this repository. If you run it as a network service for
 others, AGPL-3.0 section 13 asks you to offer them its source.
