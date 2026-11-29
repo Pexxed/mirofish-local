@@ -328,5 +328,50 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
   most 400 characters per persona by rule. `MIROFISH_ACT_SHARE` (default 0.10) is the share of the crowd that acts
   per round. Persona texts, feeds and notes are given to the model as data between random markers and capped.
 
+- **The world API** (package F4a; `backend/app/api/world.py`, `backend/app/world/`). A continuous world per
+  company: built once, then advanced a few rounds at a time. All answers use the usual envelope
+  (`{success, data}` / `{success: false, error}`); tasks are polled with `GET /api/graph/task/<task_id>`.
+
+  | Call | Sends | Answers (`data`) |
+  |---|---|---|
+  | `POST /api/world` (multipart) | `files` (1 to 3 `.md`), `requirement`, `name`, `settings` (JSON string) | `world_id` (`w_<12 hex>`), `task_id`; the task's `progress_detail.stage` is `ontology`, `graph`, `population`, `config`, `environment` |
+  | `GET /api/world/<id>` | | `stage` (`building`, `ready`, `advancing`, `paused`, `failed`), `round`, `population {total, leaders, crowd, segments}`, `ids {project_id, graph_id, simulation_id}`, `last_pulse`, `usage` (calls and tokens per stage), `error`, `pause_pending` |
+  | `POST /api/world/<id>/advance` | `{rounds: 1..5, seeds: [{name, text}], events: [{kind, text}]}` | `task_id`; 400 for a bad body (at most 5 events of kind `news`, `rival`, `price`, `crisis`, `viral`, 500 characters each; at most 2 seeds of 6,000 characters), 409 while an advance runs, the world is paused, building or failed |
+  | `GET /api/world/<id>/pulses` | | `pulses`, oldest first |
+  | `GET /api/world/<id>/export` | | graph (nodes, edges, stats), population, actions with their text (newest 10,000), pulses, usage, report id |
+  | `POST /api/world/<id>/pause`, `/resume` | | `stage` (a pause during an advance waits for it: `pause_pending`) |
+  | `DELETE /api/world/<id>` | | `deleted: true`; stops the process, removes the folder, graph, project and the simulation link |
+  | `POST /api/world/<id>/report` | | `task_id`, `report_id`: the upstream report agent on the world's simulation, only when asked |
+
+  A world lives in `backend/uploads/worlds/<world_id>/` (`MIROFISH_WORLDS_DIR` moves it): `world.json`,
+  `population.json`, `notes.json`, `pulses.jsonl`, `usage.json` and `simulation/` (profiles, configuration, the
+  platform database `reddit_simulation.db`, logs); `uploads/simulations/<simulation_id>` is a link to that folder
+  so the upstream routes and the embed pages see the world. World settings (`settings` of `POST /api/world`, the
+  environment gives the defaults): `population` (`MIROFISH_POPULATION`, 30), `leaders_max` (8), `crowd_batch` (8),
+  `act_share` (0.10), `pulse_sample` (12), `pulse_batch` (6), `platforms` (`MIROFISH_PLATFORMS`; the world's process
+  runs Reddit only, the stored list is always `["reddit"]`), `seed`. Other variables: `MIROFISH_WORLD_START_TIMEOUT`
+  (180 s), `MIROFISH_WORLD_ADVANCE_TIMEOUT` (3600 s), `MIROFISH_WORLD_SEED_WAIT` (300 s).
+
+  An advance: new seeds are extracted into the same graph (episodes marked `seed`, waited for); each event becomes a
+  post of the Newswire account before the first round; per round the leaders act through the engine's own
+  `LLMAction` path with their activity level (at least one leader acts), `act_share` of the crowd acts through one
+  `crowd.decide` call per `crowd_batch` personas, turned into `ManualAction`s in the same `env.step`; then the round
+  digest goes into the graph and the memory notes are updated; after the last round a pulse is taken. The world's
+  process (`backend/scripts/run_world.py`) stays alive between advances in the upstream IPC wait mode (commands
+  `advance`, `batch_interview`, `close_env`/`close`).
+
+  **After a restart of the service** the world is loaded on the next call; a stage left as `building` becomes
+  `failed`, a stage left as `advancing` becomes `ready` with the error "interrupted by a restart". The next advance
+  starts the process again on the **kept platform database**. OASIS has no call to reopen a database, but its
+  `Platform` opens an existing file (creating the tables fails with "already exists", which OASIS prints and ignores);
+  `env.reset()` would sign every agent up again, so the world's process starts the platform itself and signs up only
+  the agents that are not in the `user` table. Lost on a restart: each agent's in-process chat memory (replaced by the
+  persona memory note in its system prompt, applied at the start of every advance), the recommender's in-memory state
+  (rebuilt from the tables), the sandbox clock (restarts from now; old rows keep their times). A process that dies in
+  the middle of an advance fails that task (the world stays `ready`, the round count is not raised) and the next advance
+  starts a new one; rows the lost advance wrote stay in the database. When the service stops, the world's process is
+  stopped with it (and leaves by itself when its parent is gone).
+  `backend/scripts/world_restart_check.py` runs this whole story against a stub model.
+
 The source of this modified version is this repository. If you run it as a network service for
 others, AGPL-3.0 section 13 asks you to offer them its source.

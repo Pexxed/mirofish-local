@@ -3,6 +3,26 @@
 MiroFish is licensed under AGPL-3.0. This file records the modifications made
 in this fork, as section 5 of the licence asks for prominent notices of changes.
 
+## 2026-11-29 - package F4a: the world API and the world's process
+
+The continuous world of design note 13.1: a service API to build a world once and advance it a few rounds at a time,
+and an OASIS process that stays alive between advances.
+
+### Added
+
+- `backend/app/world/store.py` - world state on disk (`world.json`, `pulses.jsonl`, ...), ids `w_<12 hex>`, the stage machine (`building`, `ready`, `advancing`, `paused`, `failed`), one advance at a time (409), repair of stages a dead process left, validation of the advance body.
+- `backend/app/api/world.py` - every route of table 13.1 (create, read, advance, pulses, export, pause, resume, delete, report), registered under `/api/world`; `GET /api/meta` lists the capability `world`.
+- `backend/app/world/builder.py` - the build: upstream's ontology generator, graph builder and entity reader, then the population (F4b), the simulation configuration (no model call) and the environment; stages reported as `progress_detail.stage`.
+- `backend/app/world/runner.py` - starts the world's process (again after a restart, on the kept database), the IPC to it, new seeds as `seed` episodes, the advance (seeds, process, pulse), `run_state.json` for the upstream pages.
+- `backend/app/world/engine.py` - pure helpers of the process: who acts, feeds from the platform database, a crowd decision as OASIS action arguments, counts, the memory note in a system prompt.
+- `backend/scripts/run_world.py` - the world's OASIS process: events as Newswire posts, leaders on `LLMAction`, the crowd on `ManualAction`s from `crowd.decide`, round digests and memory notes after every round, the kept database with sign-up only for agents not yet in the user table, IPC commands `advance`, `batch_interview`, `close_env`.
+- `backend/scripts/world_restart_check.py` - starts the real service, builds a world, advances, kills the service by port, starts it again, advances again, and prints calls per stage, seconds and the checks.
+- Tests: `test_world_api.py`, `test_world_engine.py`, `test_world_process.py` (real OASIS, stub model), `fake_world_process.py` (stand-in process for the API tests).
+
+### Changed
+
+- `backend/app/api/consumer.py` - capability `world`; `backend/tests/test_consumer_api.py` follows.
+
 ## 2026-11-29 - package F4b: population, crowd decisions, pulse, memory notes
 
 Modules for the world of the consumer simulation (design note 13.5); the service routes and the world's

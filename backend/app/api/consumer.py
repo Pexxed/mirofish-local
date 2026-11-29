@@ -19,7 +19,7 @@ from ..utils.logger import get_logger
 logger = get_logger('mirofish.api.consumer')
 
 API_VERSION = 1
-BASE_CAPABILITIES = ["local_graph", "verdict", "run_settings"]
+BASE_CAPABILITIES = ["local_graph", "verdict", "run_settings", "world"]
 
 _running_lock = threading.Lock()
 _running = {}  # simulation_id -> task_id of a verdict being asked

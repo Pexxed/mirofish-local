@@ -68,12 +68,13 @@ def create_app(config_class=Config):
         return response
     
     # 注册蓝图
-    from .api import graph_bp, simulation_bp, report_bp, consumer_bp, meta_bp
+    from .api import graph_bp, simulation_bp, report_bp, consumer_bp, meta_bp, world_bp
     app.register_blueprint(graph_bp, url_prefix='/api/graph')
     app.register_blueprint(simulation_bp, url_prefix='/api/simulation')
     app.register_blueprint(report_bp, url_prefix='/api/report')
     app.register_blueprint(consumer_bp, url_prefix='/api/consumer')
     app.register_blueprint(meta_bp, url_prefix='/api')
+    app.register_blueprint(world_bp, url_prefix='/api/world')  # mirofish-local fork F4a
 
     # mirofish-local fork: version and commit for GET /api/meta (the commit is read once, at start-up)
     from .api.consumer import read_commit, read_version
