@@ -138,7 +138,7 @@ def test_meta_shape(client):
         import tomllib
         assert data["version"] == tomllib.load(handle)["project"]["version"]
     assert isinstance(data["commit"], str) and data["commit"] and "/" not in data["commit"]
-    assert data["capabilities"] == ["local_graph", "verdict", "run_settings"]  # no front end built in this test
+    assert data["capabilities"] == ["local_graph", "verdict", "run_settings", "world"]  # no front end built in this test
     assert data["settings"] == {
         "rounds": Config.ROUNDS, "max_personas": Config.MAX_PERSONAS, "platforms": Config.PLATFORMS,
         "report_sections": Config.REPORT_SECTIONS, "report_tool_calls": Config.REPORT_TOOL_CALLS,
@@ -157,7 +157,7 @@ def test_meta_reports_effective_settings_and_embed(client, monkeypatch):
     assert data["settings"]["rounds"] == 2
     assert data["settings"]["platforms"] == ["twitter", "reddit"]
     assert data["settings"]["language"] == "en"
-    assert data["capabilities"] == ["local_graph", "verdict", "run_settings", "embed"]
+    assert data["capabilities"] == ["local_graph", "verdict", "run_settings", "world", "embed"]
 
 
 def test_commit_is_short_hash_or_unknown():
