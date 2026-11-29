@@ -341,7 +341,7 @@ MiroFish's simulation engine is powered by **[OASIS (Open Agent Social Interacti
   | `GET /api/world/<id>/export` | | graph (nodes, edges, stats), population, actions with their text (newest 10,000), pulses, usage, report id |
   | `POST /api/world/<id>/pause`, `/resume` | | `stage` (a pause during an advance waits for it: `pause_pending`) |
   | `DELETE /api/world/<id>` | | `deleted: true`; stops the process, removes the folder, graph, project and the simulation link |
-  | `POST /api/world/<id>/report` | | `task_id`, `report_id`: the upstream report agent on the world's simulation, only when asked |
+  | `POST /api/world/<id>/report` | | `task_id`, `report_id`: a short English report of the world (`world/report.py`), only when asked: evidence gathered by rule (the world's posts and comments, its pulses, local graph search), then one planning call and one writing call per section (2 to 3 sections, at most 4 calls, counted under `report` in the world's usage); a section without evidence is one plain line. Upstream's report agent stays for the upstream routes |
 
   A world lives in `backend/uploads/worlds/<world_id>/` (`MIROFISH_WORLDS_DIR` moves it): `world.json`,
   `population.json`, `notes.json`, `pulses.jsonl`, `usage.json` and `simulation/` (profiles, configuration, the

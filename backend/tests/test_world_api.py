@@ -419,33 +419,32 @@ def test_delete_removes_folder_process_graph_project_and_link(env):
     assert env.client.delete(f"/api/world/{world_id}").status_code == 404
 
 
-def test_report_is_on_request_only_and_uses_the_report_agent(env, monkeypatch):
+def test_report_is_on_request_only_english_and_counted_in_the_world(env, monkeypatch):
     import app.services.report_agent as report_agent
+    import app.world.report as world_report
 
+    monkeypatch.setattr(report_agent.ReportManager, "REPORTS_DIR", str(env.tmp / "reports"))
+    monkeypatch.setattr(world_report, "local_graph_search", lambda graph_id: (lambda q: ["Students like cold brew"]))
+    env.model.override["report_plan"] = lambda inp: {"title": "Brew report", "summary": "One line.", "sections": [
+        {"title": "Price", "query": "price cheap"}, {"title": "Taste", "query": "taste flavour"}]}
+    env.model.override["report_section"] = lambda inp: "People find the price fair."
     world_id, _ = make_world(env)
-    built = []
-
-    class FakeAgent:
-        def __init__(self, graph_id, simulation_id, simulation_requirement):
-            built.append((graph_id, simulation_id, simulation_requirement))
-
-        def generate_report(self, progress_callback=None, report_id=None):
-            progress_callback("writing", 50, "half")
-            return SimpleNamespace(report_id=report_id, status=report_agent.ReportStatus.COMPLETED, error=None)
-
-    monkeypatch.setattr(report_agent, "ReportAgent", FakeAgent)
-    monkeypatch.setattr(report_agent.ReportManager, "save_report", classmethod(lambda cls, r: None))
-    assert built == []  # nothing was written by building or advancing
     run_advance(env, world_id, rounds=1)
-    assert built == []
+    assert "report_plan" not in env.model.markers()  # nothing was written by building or advancing
     response = env.client.post(f"/api/world/{world_id}/report")
     data = response.get_json()["data"]
     assert response.status_code == 200 and data["report_id"].startswith("report_")
     task = wait_task(env.client, data["task_id"])
     assert task["status"] == "completed" and task["result"]["report_id"] == data["report_id"]
-    sim_id = env.client.get(f"/api/world/{world_id}").get_json()["data"]["ids"]["simulation_id"]
-    assert built == [("g_test", sim_id, "Will students buy a canned cold brew?")]
-    assert env.client.get(f"/api/world/{world_id}").get_json()["data"]["report_id"] == data["report_id"]
+    markers = env.model.markers()
+    assert markers.count("report_plan") == 1 and markers.count("report_section") == 2
+    plan_prompt = [r for r in env.model.requests if r[0] == "report_plan"][0][2]
+    assert "English" in plan_prompt[-1]["content"] and "English" in plan_prompt[0]["content"]
+    full = open(env.tmp / "reports" / data["report_id"] / "full_report.md", encoding="utf-8").read()
+    assert full.startswith("# Brew report") and "## Price" in full and "People find the price fair." in full
+    world = env.client.get(f"/api/world/{world_id}").get_json()["data"]
+    assert world["report_id"] == data["report_id"]
+    assert world["usage"]["report"]["calls"] == 3
     assert env.client.get(f"/api/world/{world_id}/export").get_json()["data"]["report_id"] == data["report_id"]
 
 

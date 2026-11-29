@@ -3,6 +3,23 @@
 MiroFish is licensed under AGPL-3.0. This file records the modifications made
 in this fork, as section 5 of the licence asks for prominent notices of changes.
 
+## 2026-11-29 - package F6: the world's report works behind the model proxy
+
+### Changed
+
+- `POST /api/world/<id>/report` no longer runs upstream's report agent. That agent asks the model to
+  call tools by writing `<tool_call>` blocks in plain text; a model that is told it has no tools of
+  its own (as behind the game's model proxy) refuses instead, and every section became a refusal.
+  The planning call also followed the request locale, so the title came out in Chinese.
+- New `backend/app/world/report.py`: evidence is gathered by rule (the world's posts and comments,
+  its pulses, facts from the local graph search, no model), then one `[task:report_plan]` JSON call
+  (2 to 3 sections with search words, English) and one `[task:report_section]` call per section
+  that has evidence. A section without evidence is one plain line and costs no call. At most 4
+  calls; evidence is wrapped in boundary markers and capped. The report is saved with upstream's
+  `ReportManager`, so the report pages read it.
+- The report's calls are counted under `report` in the world's `usage.json` (before, they went to
+  the simulation folder and were missing from the world's usage).
+
 ## 2026-11-29 - package F4a: the world API and the world's process
 
 The continuous world of design note 13.1: a service API to build a world once and advance it a few rounds at a time,
