@@ -8,7 +8,7 @@ GET    /api/world/<id>/pulses        every pulse, oldest first
 GET    /api/world/<id>/export        graph, population, actions with text, pulses, usage, report id
 POST   /api/world/<id>/pause|resume  -> {stage}
 DELETE /api/world/<id>               stops the process, removes the folder, the graph and the project
-POST   /api/world/<id>/report        the upstream report of the world's simulation, on request only
+POST   /api/world/<id>/report        a short English report of the world (world/report.py), on request only
 
 Tasks (build, advance, report) are polled with ``GET /api/graph/task/<task_id>``; the build reports
 ``progress_detail.stage`` = ontology, graph, population, config, environment.
@@ -297,7 +297,6 @@ def report_world(world_id):
     manager = TaskManager()
     task_id = manager.create_task('report_generate', metadata={'world_id': world_id, 'report_id': report_id,
                                                                'simulation_id': ids['simulation_id']})
-    locale = get_locale()
     from ..utils.zep_lifecycle import register_graph_reader, unregister_graph_reader
 
     try:
@@ -308,29 +307,26 @@ def report_world(world_id):
         raise
 
     def run():
-        from ..services.report_agent import ReportAgent, ReportManager, ReportStatus
+        # F6: the world's report gathers evidence by rule and lets the model only plan and write
+        # (world/report.py); upstream's text tool loop fails behind the model proxy. English, and
+        # every call counted under stage "report" in the world's usage.json.
+        from ..world.report import write_world_report
 
-        set_locale(locale)
+        set_locale('en')
         try:
-            manager.update_task(task_id, status=TaskStatus.PROCESSING, progress=0, message='Starting the report agent')
-            agent = ReportAgent(graph_id=ids['graph_id'], simulation_id=ids['simulation_id'],
-                                simulation_requirement=state.get('requirement') or '')
+            manager.update_task(task_id, status=TaskStatus.PROCESSING, progress=0, message='Writing the report')
 
             def progress(stage, percent, message):
                 manager.update_task(task_id, progress=int(percent), message=f'[{stage}] {message}'[:300])
 
-            with usage.scope(store.world_dir(world_id)):
-                report = agent.generate_report(progress_callback=progress, report_id=report_id)
-            ReportManager.save_report(report)
-            if report.status == ReportStatus.COMPLETED:
-                try:
-                    store.update(world_id, report_id=report.report_id)
-                except store.WorldError:
-                    pass
-                manager.complete_task(task_id, {'report_id': report.report_id, 'world_id': world_id,
-                                                'status': 'completed'})
-            else:
-                manager.fail_task(task_id, (report.error or 'report failed')[:500])
+            report = write_world_report(store.world_dir(world_id), store.simulation_dir(world_id), ids,
+                                        state.get('requirement') or '', report_id, progress=progress)
+            try:
+                store.update(world_id, report_id=report.report_id)
+            except store.WorldError:
+                pass
+            manager.complete_task(task_id, {'report_id': report.report_id, 'world_id': world_id,
+                                            'status': 'completed'})
         except Exception as error:
             logger.error('Report for world %s failed: %s', world_id, error)
             manager.fail_task(task_id, str(error)[:500])
